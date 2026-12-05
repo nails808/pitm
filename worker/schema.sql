@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS harvest (
   ip TEXT,
   ts INTEGER,
   data TEXT,
+  priority INTEGER DEFAULT 10,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -19,6 +20,7 @@ CREATE INDEX IF NOT EXISTS idx_harvest_tid ON harvest(tid);
 CREATE INDEX IF NOT EXISTS idx_harvest_pi ON harvest(pi);
 CREATE INDEX IF NOT EXISTS idx_harvest_ts ON harvest(ts);
 CREATE INDEX IF NOT EXISTS idx_harvest_type ON harvest(type);
+CREATE INDEX IF NOT EXISTS idx_harvest_pri ON harvest(priority);
 
 CREATE TABLE IF NOT EXISTS pis (
   hostname TEXT PRIMARY KEY,

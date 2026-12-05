@@ -8,6 +8,10 @@ MITM_PORT="${MITM_PORT:-8080}"
 PORTAL_PORT="${PORTAL_PORT:-8081}"
 
 start() {
+  # Feature 26: drop QUIC/HTTP3 UDP 443 so clients fall back to TCP (interceptable)
+  iptables -C INPUT -i "${AP_IF:-wlan0}" -p udp --dport 443 -j DROP 2>/dev/null ||     iptables -A INPUT -i "${AP_IF:-wlan0}" -p udp --dport 443 -j DROP 2>/dev/null || true
+  iptables -C FORWARD -i "${AP_IF:-wlan0}" -p udp --dport 443 -j DROP 2>/dev/null ||     iptables -A FORWARD -i "${AP_IF:-wlan0}" -p udp --dport 443 -j DROP 2>/dev/null || true
+
   echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
 
   iptables -t nat -C POSTROUTING -o "$UPSTREAM" -j MASQUERADE 2>/dev/null || \

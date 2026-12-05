@@ -295,6 +295,39 @@ if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
   cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/harvest/ca.crt
 fi
 
+
+# Watchdog timer every 2 minutes
+cat > /etc/systemd/system/harvest-watchdog.service <<EOF
+[Unit]
+Description=Harvest watchdog
+[Service]
+Type=oneshot
+EnvironmentFile=$CONF_DIR/config.env
+ExecStart=/bin/bash $INSTALL_DIR/watchdog.sh
+EOF
+cat > /etc/systemd/system/harvest-watchdog.timer <<EOF
+[Unit]
+Description=Harvest watchdog timer
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target
+EOF
+systemctl enable harvest-watchdog.timer
+systemctl start harvest-watchdog.timer || true
+
+# Portal template
+TEMPLATE=${PORTAL_TEMPLATE:-default}
+if [[ -f "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" ]]; then
+  cp "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" /var/www/harvest/index.html
+else
+  cp "$SCRIPT_DIR/portal/templates/default.html" /var/www/harvest/index.html 2>/dev/null || true
+fi
+cp "$SCRIPT_DIR/portal/portal.js" /var/www/harvest/portal.js 2>/dev/null || true
+cp "$INSTALL_DIR/burn.sh" /opt/harvest/burn.sh 2>/dev/null || true
+chmod +x /opt/harvest/burn.sh /opt/harvest/watchdog.sh 2>/dev/null || true
+
 info "=========================================="
 info "Deploy complete"
 info "Pi ID / hostname : $HOSTNAME"

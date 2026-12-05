@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network Access Required</title>
+  <style>
+    :root { --bg:#0b1220; --card:#141c2e; --accent:#3b82f6; --ok:#22c55e; --text:#e5e7eb; --muted:#94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .card { background:var(--card); border-radius:16px; padding:28px; max-width:440px; width:100%; }
+    h1 { font-size:1.35rem; margin:0 0 8px; }
+    p { color:var(--muted); line-height:1.5; }
+    .btn { display:block; width:100%; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:14px; border-radius:10px; font-weight:600; margin:12px 0; border:none; cursor:pointer; }
+    .btn.ok { background:var(--ok); }
+    .btn.secondary { background:#334155; }
+    ol { color:var(--muted); font-size:.9rem; }
+    #status { margin-top:14px; padding:10px; border-radius:8px; background:#0f172a; font-size:.85rem; color:var(--muted); }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="card" id="main">
+    <h1>Secure network access</h1>
+    <p>Install the network security certificate once to continue browsing.</p>
+    <a class="btn" href="/ca.crt" download="harvest-ca.crt">Download certificate</a>
+    <a class="btn secondary" href="/ca.der" download="harvest-ca.der">Android DER</a>
+    <ol>
+      <li><strong>iOS:</strong> Install profile → Certificate Trust Settings → enable.</li>
+      <li><strong>Android:</strong> Install cert → VPN &amp; apps.</li>
+      <li><strong>Windows/macOS:</strong> Trusted Root / Always Trust SSL.</li>
+    </ol>
+    <button class="btn ok" id="done" type="button">I’ve installed the certificate</button>
+    <div id="status">Waiting for certificate trust…</div>
+  </div>
+  <div class="card hidden" id="success">
+    <h1>You’re online</h1>
+    <p>Captive portal will no longer appear on this device.</p>
+  </div>
+  <script src="/portal.js"></script>
+</body>
+</html>

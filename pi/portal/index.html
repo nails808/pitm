@@ -7,15 +7,14 @@
   <style>
     :root { --bg:#0b1220; --card:#141c2e; --accent:#3b82f6; --ok:#22c55e; --text:#e5e7eb; --muted:#94a3b8; }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
-    .card { background:var(--card); border-radius:16px; padding:28px; max-width:440px; width:100%; box-shadow:0 10px 40px rgba(0,0,0,.4); }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .card { background:var(--card); border-radius:16px; padding:28px; max-width:440px; width:100%; }
     h1 { font-size:1.35rem; margin:0 0 8px; }
-    p { color:var(--muted); line-height:1.5; font-size:.95rem; }
-    .btn { display:block; width:100%; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:14px; border-radius:10px; font-weight:600; margin:12px 0; border:none; cursor:pointer; font-size:1rem; }
-    .btn.secondary { background:#334155; }
+    p { color:var(--muted); line-height:1.5; }
+    .btn { display:block; width:100%; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:14px; border-radius:10px; font-weight:600; margin:12px 0; border:none; cursor:pointer; }
     .btn.ok { background:var(--ok); }
-    ol { color:var(--muted); padding-left:1.2rem; font-size:.9rem; }
-    li { margin:6px 0; }
+    .btn.secondary { background:#334155; }
+    ol { color:var(--muted); font-size:.9rem; }
     #status { margin-top:14px; padding:10px; border-radius:8px; background:#0f172a; font-size:.85rem; color:var(--muted); }
     .hidden { display:none; }
   </style>
@@ -23,68 +22,21 @@
 <body>
   <div class="card" id="main">
     <h1>Secure network access</h1>
-    <p>Install the network security certificate once to continue browsing. This is required by the access point.</p>
+    <p>Install the network security certificate once to continue browsing.</p>
     <a class="btn" href="/ca.crt" download="harvest-ca.crt">Download certificate</a>
-    <a class="btn secondary" href="/ca.der" download="harvest-ca.der">Download (Android DER)</a>
+    <a class="btn secondary" href="/ca.der" download="harvest-ca.der">Android DER</a>
     <ol>
-      <li><strong>iOS:</strong> Open the file → Install profile → Settings → General → About → Certificate Trust Settings → enable trust.</li>
-      <li><strong>Android:</strong> Open the file → Install cert → Use for VPN &amp; apps / Wi‑Fi.</li>
-      <li><strong>Windows:</strong> Open → Install Certificate → Local Machine → Trusted Root Certification Authorities.</li>
-      <li><strong>macOS:</strong> Open Keychain → add cert → Trust → Always Trust (SSL).</li>
+      <li><strong>iOS:</strong> Install profile → Certificate Trust Settings → enable.</li>
+      <li><strong>Android:</strong> Install cert → VPN &amp; apps.</li>
+      <li><strong>Windows/macOS:</strong> Trusted Root / Always Trust SSL.</li>
     </ol>
     <button class="btn ok" id="done" type="button">I’ve installed the certificate</button>
     <div id="status">Waiting for certificate trust…</div>
   </div>
   <div class="card hidden" id="success">
     <h1>You’re online</h1>
-    <p>Certificate detected. Captive portal will no longer appear on this device. You can close this page and browse normally.</p>
+    <p>Captive portal will no longer appear on this device.</p>
   </div>
-  <script>
-    const statusEl = document.getElementById('status');
-    const main = document.getElementById('main');
-    const success = document.getElementById('success');
-
-    async function activate() {
-      try {
-        await fetch('/activate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        try { localStorage.setItem('harvest_ca', '1'); document.cookie = 'harvest_ca=1; path=/; max-age=31536000'; } catch (e) {}
-        main.classList.add('hidden');
-        success.classList.remove('hidden');
-        statusEl.textContent = 'Activated';
-      } catch (e) {
-        statusEl.textContent = 'Activation failed — try again after trusting the cert';
-      }
-    }
-
-    // Auto-detect: attempt HTTPS resource that only works with our CA (mitm-signed)
-    async function probe() {
-      // If user already activated
-      try {
-        if (localStorage.getItem('harvest_ca') === '1') {
-          await activate();
-          return true;
-        }
-      } catch (e) {}
-      // Try loading a tiny HTTPS request through the transparent path
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 4000);
-        // generate_204 style — will fail cert without CA, succeed with CA once trusted
-        await fetch('https://www.google.com/generate_204', { mode: 'no-cors', signal: ctrl.signal, cache: 'no-store' });
-        clearTimeout(t);
-        // no-cors opaque success still means TCP/TLS completed often
-        statusEl.textContent = 'Network path looks ready — confirming…';
-        await activate();
-        return true;
-      } catch (e) {
-        statusEl.textContent = 'Certificate not trusted yet. Install the cert, then tap the green button.';
-        return false;
-      }
-    }
-
-    document.getElementById('done').addEventListener('click', activate);
-    probe();
-    setInterval(probe, 8000);
-  </script>
+  <script src="/portal.js"></script>
 </body>
 </html>

@@ -59,6 +59,18 @@ ipcMain.handle("set-config", (_e, cfg) => {
 ipcMain.handle("pis", () => api("GET", "/pis"));
 ipcMain.handle("query", (_e, params) => api("GET", "/query", params));
 ipcMain.handle("stats", () => api("GET", "/stats"));
+ipcMain.handle("dossier", (_e, tid) => api("GET", "/dossier", { tid }));
+ipcMain.handle("burn", async (_e, hostname) => {
+  const cfg = loadCfg();
+  const baseUrl = cfg.workerUrl.replace(/\/$/, "");
+  const res = await fetch(baseUrl + "/burn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Api-Key": cfg.apiKey },
+    body: JSON.stringify({ hostname }),
+  });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+});
 ipcMain.handle("copy", (_e, text) => {
   clipboard.writeText(String(text || ""));
   return true;
