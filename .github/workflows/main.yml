@@ -19,7 +19,6 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          cd ./pitm
           find . -type f -name 'pitm.tar.gz' -delete
           tar -czf pitm.tar.gz ./pitm/
 
