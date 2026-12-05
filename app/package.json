@@ -1,0 +1,24 @@
+{
+  "name": "harvest-console",
+  "version": "1.0.0",
+  "description": "Harvest red-team console — Pis, harvest data, SSH",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "ops.harvest.console",
+    "productName": "Harvest Console",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "index.html", "styles.css", "renderer.js"],
+    "mac": { "category": "public.app-category.utilities" },
+    "win": { "target": ["portable"] },
+    "linux": { "target": ["AppImage"] }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}

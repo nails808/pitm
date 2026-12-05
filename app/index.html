@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Harvest Console</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">HARVEST <span>CONSOLE</span></div>
+      <button class="nav-btn active" data-view="pis">Online Pis</button>
+      <button class="nav-btn" data-view="data">Harvest data</button>
+      <button class="nav-btn" data-view="stats">Stats</button>
+      <button class="nav-btn" data-view="settings">Settings</button>
+      <div style="flex:1"></div>
+      <div class="meta" style="padding:8px;font-size:11px" id="footer-meta">not configured</div>
+    </aside>
+    <section class="main">
+      <div class="topbar">
+        <h1 id="view-title">Online Pis</h1>
+        <span class="pill" id="poll-pill">idle</span>
+        <button class="btn" id="refresh-btn">Refresh</button>
+      </div>
+      <div class="content" id="content"></div>
+    </section>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="renderer.js"></script>
+</body>
+</html>
