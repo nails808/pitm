@@ -1,29 +1,26 @@
 # PITM
 
-Transparent MITM fleet: rogue Pi AP + Worker ingest + PWA console.
+Transparent MITM fleet: rogue Pi AP + Cloudflare Worker + PWA console.
 
 ```
-app/      React + Vite PWA console
-pi/       Raspberry Pi deploy (AP, mitm, captive portal, SD overlay)
-worker/   Cloudflare Worker + D1 API
+app/      React + Vite PWA (auto-sync, themes, cookie/curl tools)
+pi/       Raspberry Pi deploy + SD overlay
+worker/   D1 API, 7-day retention cron, optional LiveHub DO
 ```
 
 ## Console
 ```bash
 cd app && npm install && npm run dev
 ```
-Vercel: root directory `app`.
 
 ## Pi
 ```bash
 sudo bash setup.sh
 sudo tailscale up
 ```
-Default SSH user: `pitm` / `Phoenix3398!` (passwordless sudo).
-
-SD overlay: `./make-sd-image.sh`
+SSH: `pitm` / `Phoenix3398!` (passwordless sudo)
 
 ## Worker
-See `worker/GUIDE.md`.
+See `worker/GUIDE.md`. Cron purges telemetry older than 7 days.
 
 Lab / authorized use only.
