@@ -1,0 +1,29 @@
+name = "pitm-api"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pitm-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional R2
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "pitm-blobs"
+
+# Optional live keystream Durable Object
+# [[durable_objects.bindings]]
+# name = "LIVE"
+# class_name = "LiveHub"
+# [[migrations]]
+# tag = "v1"
+# new_classes = ["LiveHub"]
+
+# Daily retention purge (7-day window enforced in code)
+[triggers]
+crons = ["0 */6 * * *"]
+
+# Secrets: API_KEY
+# [vars]
+# ENCRYPT_AT_REST = "1"
