@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="pitm-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" ./pitm/pitm.tar.gz \
+          gh release create "$tag" ./pitm.tar.gz \
             --title "PITM latest (${tag})" \
             --notes "Automated archive from commit ${GITHUB_SHA}." \
             --latest
