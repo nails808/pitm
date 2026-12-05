@@ -14,7 +14,7 @@ database_id = "1f30b583-a424-41b1-853c-3d48b2c85682"
 ## Resilience
 - All handlers wrapped; JSON errors instead of opaque 500s
 - `/health` checks D1
-- Cron every 6h purges `harvest` rows older than **7 days**
+- Cron every 6h purges `pitm` rows older than **7 days**
 - Optional Durable Object `LIVE` for `/ws` keystream fan-in
 
 ## Routes

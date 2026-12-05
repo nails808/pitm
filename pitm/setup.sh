@@ -115,20 +115,14 @@ cp -a "$SCRIPT_DIR/portal/." /var/www/pitm/
 cp -a "$SCRIPT_DIR/portal.py" "$INSTALL_DIR/portal.py"
 cp -a "$SCRIPT_DIR/heartbeat.py" "$INSTALL_DIR/heartbeat.py"
 cp -a "$SCRIPT_DIR/iptables-pitm.sh" "$INSTALL_DIR/iptables-pitm.sh"
+cp -a "$SCRIPT_DIR/ensure-ca.sh" "$INSTALL_DIR/ensure-ca.sh" 2>/dev/null || true
 chmod +x "$INSTALL_DIR/"*.sh "$INSTALL_DIR/"*.py 2>/dev/null || true
 
-# Generate mitm CA early so portal can serve it
-info "Generating mitmproxy CA (first run)..."
-mkdir -p /root/.mitmproxy
-timeout --signal=INT 5 "$MITM_BIN" --mode transparent -p 19999 2>/dev/null || true
-if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/ca.crt
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/mitmproxy-ca-cert.pem
-  # DER for some Android installs
-  openssl x509 -in /root/.mitmproxy/mitmproxy-ca-cert.pem -outform DER -out /var/www/pitm/ca.der 2>/dev/null || true
-else
-  warn "CA not ready yet — will be created on first mitmdump start"
-fi
+# Generate + publish CA early so portal never 404s on /ca.crt|/ca.der
+info "Generating mitmproxy CA for captive portal..."
+cp -a "$SCRIPT_DIR/ensure-ca.sh" "$INSTALL_DIR/ensure-ca.sh"
+chmod +x "$INSTALL_DIR/ensure-ca.sh"
+MITM_BIN="$MITM_BIN" bash "$INSTALL_DIR/ensure-ca.sh" || warn "ensure-ca first pass failed — will retry after mitm start"
 
 # hostapd
 cat > /etc/hostapd/hostapd.conf <<EOF
@@ -216,12 +210,17 @@ server {
     location / {
         try_files \$uri \$uri/ /index.html;
     }
-    location /ca.crt {
+    location = /ca.crt {
+        alias /var/www/pitm/ca.crt;
         default_type application/x-x509-ca-cert;
         add_header Content-Disposition 'attachment; filename="pitm-ca.crt"';
+        add_header Cache-Control "no-store";
     }
-    location /ca.der {
+    location = /ca.der {
+        alias /var/www/pitm/ca.der;
         default_type application/x-x509-ca-cert;
+        add_header Content-Disposition 'attachment; filename="pitm-ca.der"';
+        add_header Cache-Control "no-store";
     }
     location /activate {
         proxy_pass http://127.0.0.1:8090/activate;
@@ -331,11 +330,9 @@ systemctl restart dnsmasq nginx pitm-portal-api pitm-iptables
 systemctl restart hostapd
 systemctl restart pitm-mitm pitm-heartbeat
 
-# Refresh CA into portal after mitm start
+# Refresh CA into portal after mitm start (both PEM and DER)
 sleep 3
-if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/ca.crt
-fi
+MITM_BIN="$MITM_BIN" bash "$INSTALL_DIR/ensure-ca.sh" || warn "ensure-ca post-mitm failed"
 
 
 # Watchdog timer every 2 minutes

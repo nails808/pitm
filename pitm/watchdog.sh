@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Feature 9 — service watchdog + iptables self-heal
+# Feature 9 — service watchdog + iptables self-heal + CA publish
 set -euo pipefail
 # shellcheck disable=SC1091
 source /etc/pitm/config.env 2>/dev/null || true
@@ -30,4 +30,11 @@ fi
 if ! ss -lnt | grep -q ":${MITM_PORT}"; then
   log "mitm port down — restart pitm-mitm"
   systemctl restart pitm-mitm || true
+fi
+
+# CA files must exist for captive portal downloads
+if [[ ! -s /var/www/pitm/ca.crt || ! -s /var/www/pitm/ca.der ]]; then
+  log "CA missing — ensure-ca"
+  MITM_BIN="$(command -v mitmdump 2>/dev/null || echo /root/.local/bin/mitmdump)" \
+    bash /opt/pitm/ensure-ca.sh >>"$LOG" 2>&1 || log "ensure-ca failed"
 fi
