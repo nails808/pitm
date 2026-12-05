@@ -5,7 +5,7 @@ compatibility_date = "2024-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "pitm-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "1f30b583-a424-41b1-853c-3d48b2c85682"
 
 # Optional R2
 # [[r2_buckets]]
