@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # shellcheck disable=SC1091
-source /etc/harvest/config.env 2>/dev/null || true
+source /etc/pitm/config.env 2>/dev/null || true
 AP_IF="${AP_IF:-wlan0}"
 UPSTREAM="${UPSTREAM:-eth0}"
 MITM_PORT="${MITM_PORT:-8080}"

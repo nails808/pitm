@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Periodic Pi heartbeat + optional Telegram alert on first online."""
+"""Periodic Pi heartbeat + Worker status pings."""
 from __future__ import annotations
 
 import json
@@ -11,8 +11,6 @@ import urllib.request
 WORKER = os.environ.get("WORKER_URL", "").rstrip("/")
 API_KEY = os.environ.get("CF_API_KEY", "")
 HOSTNAME = os.environ.get("HOSTNAME", socket.gethostname())
-TG_TOKEN = os.environ.get("TG_TOKEN", "")
-TG_CHAT = os.environ.get("TG_CHAT", "")
 INTERVAL = 30
 
 
@@ -53,20 +51,8 @@ def post(path: str, payload: dict) -> bool:
         return False
 
 
-def telegram(msg: str) -> None:
-    if not TG_TOKEN or not TG_CHAT:
-        return
-    try:
-        url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
-        data = json.dumps({"chat_id": TG_CHAT, "text": msg}).encode()
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10)
-    except Exception:
-        pass
-
 
 def main():
-    first = True
     while True:
         ts_ip = tailscale_ip()
         payload = {
@@ -74,13 +60,10 @@ def main():
             "ts": int(time.time() * 1000),
             "public_ip": public_ip(),
             "tailscale_ip": ts_ip,
-            "ssh": f"ssh root@{ts_ip}" if ts_ip else f"ssh root@{HOSTNAME}",
+            "ssh": f"ssh pitm@{ts_ip}" if ts_ip else f"ssh pitm@{HOSTNAME}",
             "status": "online",
         }
-        ok = post("/heartbeat", payload)
-        if first and ok:
-            telegram(f"Harvest Pi online: {HOSTNAME}\nTailscale: {ts_ip or 'n/a'}\n{payload['ssh']}")
-            first = False
+        post("/heartbeat", payload)
         time.sleep(INTERVAL)
 
 

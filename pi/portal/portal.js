@@ -12,8 +12,8 @@
         body: "{}",
       });
       try {
-        localStorage.setItem("harvest_ca", "1");
-        document.cookie = "harvest_ca=1; path=/; max-age=31536000";
+        localStorage.setItem("pitm_ca", "1");
+        document.cookie = "pitm_ca=1; path=/; max-age=31536000";
       } catch (e) {}
       if (main) main.classList.add("hidden");
       if (success) success.classList.remove("hidden");
@@ -25,7 +25,7 @@
 
   async function probe() {
     try {
-      if (localStorage.getItem("harvest_ca") === "1") {
+      if (localStorage.getItem("pitm_ca") === "1") {
         await activate();
         return true;
       }

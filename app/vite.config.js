@@ -9,9 +9,9 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg"],
       manifest: {
-        name: "Harvest Console",
-        short_name: "Harvest",
-        description: "Harvest fleet and telemetry console",
+        name: "PITM Console",
+        short_name: "PITM",
+        description: "PITM fleet and telemetry console",
         theme_color: "#0a0e17",
         background_color: "#0a0e17",
         display: "standalone",

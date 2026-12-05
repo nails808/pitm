@@ -2,11 +2,11 @@
 # Feature 9 — service watchdog + iptables self-heal
 set -euo pipefail
 # shellcheck disable=SC1091
-source /etc/harvest/config.env 2>/dev/null || true
+source /etc/pitm/config.env 2>/dev/null || true
 
-SERVICES=(hostapd dnsmasq nginx harvest-mitm harvest-portal-api harvest-heartbeat harvest-iptables)
-LOG=/var/log/harvest/watchdog.log
-mkdir -p /var/log/harvest
+SERVICES=(hostapd dnsmasq nginx pitm-mitm pitm-portal-api pitm-heartbeat pitm-iptables)
+LOG=/var/log/pitm/watchdog.log
+mkdir -p /var/log/pitm
 
 log(){ echo "$(date -Is) $*" >> "$LOG"; }
 
@@ -23,11 +23,11 @@ MITM_PORT="${MITM_PORT:-8080}"
 PORTAL_PORT="${PORTAL_PORT:-8081}"
 if ! iptables -t nat -C PREROUTING -i "$AP_IF" -p tcp --dport 443 -j REDIRECT --to-port "$MITM_PORT" 2>/dev/null; then
   log "heal 443 redirect"
-  /opt/harvest/iptables-harvest.sh start || true
+  /opt/pitm/iptables-pitm.sh start || true
 fi
 
 # mitm listening?
 if ! ss -lnt | grep -q ":${MITM_PORT}"; then
-  log "mitm port down — restart harvest-mitm"
-  systemctl restart harvest-mitm || true
+  log "mitm port down — restart pitm-mitm"
+  systemctl restart pitm-mitm || true
 fi

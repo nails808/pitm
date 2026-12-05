@@ -1,4 +1,4 @@
-const CFG_KEY = "harvest_cfg";
+const CFG_KEY = "pitm_cfg";
 
 export function loadConfig() {
   try {

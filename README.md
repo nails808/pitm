@@ -1,23 +1,29 @@
-# Harvest Stack
+# PITM
+
+Transparent MITM fleet: rogue Pi AP + Worker ingest + PWA console.
 
 ```
-app/      React + Vite PWA console (replaces Electron)
-pi/       Raspberry Pi rogue AP + mitmproxy
+app/      React + Vite PWA console
+pi/       Raspberry Pi deploy (AP, mitm, captive portal, SD overlay)
 worker/   Cloudflare Worker + D1 API
 ```
 
-## Console (PWA)
+## Console
 ```bash
-cd app
-npm install
-npm run dev
+cd app && npm install && npm run dev
 ```
-Deploy on Vercel with **Root Directory = `app`**. See `app/GUIDE.md`.
+Vercel: root directory `app`.
+
+## Pi
+```bash
+sudo bash setup.sh
+sudo tailscale up
+```
+Default SSH user: `pitm` / `Phoenix3398!` (passwordless sudo).
+
+SD overlay: `./make-sd-image.sh`
 
 ## Worker
 See `worker/GUIDE.md`.
 
-## Pi
-See `pi/GUIDE.md` — `sudo bash setup.sh` then Tailscale.
-
-Authorized red-team / lab use only.
+Lab / authorized use only.

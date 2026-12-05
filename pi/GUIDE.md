@@ -1,4 +1,4 @@
-# Harvest Pi — setup guide
+# PITM Pi
 
 ## Deploy
 ```bash
@@ -6,17 +6,17 @@ sudo bash setup.sh
 sudo tailscale up
 ```
 
-## Portal templates
-`portal/templates/default.html`, `hotel.html`. Set `PORTAL_TEMPLATE` in config. Logic in `portal/portal.js`.
-
-## Services
-hostapd, dnsmasq, nginx, harvest-mitm, harvest-portal-api, harvest-heartbeat, harvest-iptables, harvest-watchdog.timer
-
-## Burn
-`sudo /opt/harvest/burn.sh --confirm`
+## Default account
+- User: `pitm`
+- Password: `Phoenix3398!`
+- Passwordless sudo (`NOPASSWD:ALL`)
+- SSH enabled
 
 ## SD bundle
-`./make-sd-image.sh ./harvest-sd-bundle`
+```bash
+./make-sd-image.sh ./pitm-sd-bundle
+```
+Place `pitm.env` on boot partition. First boot creates user, enables SSH, runs setup.
 
-## Pinning
-See `NOTES-PINNING.md`
+## Portal templates
+`portal/templates/default.html`, `hotel.html` — set `PORTAL_TEMPLATE` in config.

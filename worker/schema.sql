@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS harvest (
+CREATE TABLE IF NOT EXISTS pitm (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   type TEXT NOT NULL,
   site TEXT,
@@ -15,12 +15,12 @@ CREATE TABLE IF NOT EXISTS harvest (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_harvest_site ON harvest(site);
-CREATE INDEX IF NOT EXISTS idx_harvest_tid ON harvest(tid);
-CREATE INDEX IF NOT EXISTS idx_harvest_pi ON harvest(pi);
-CREATE INDEX IF NOT EXISTS idx_harvest_ts ON harvest(ts);
-CREATE INDEX IF NOT EXISTS idx_harvest_type ON harvest(type);
-CREATE INDEX IF NOT EXISTS idx_harvest_pri ON harvest(priority);
+CREATE INDEX IF NOT EXISTS idx_pitm_site ON pitm(site);
+CREATE INDEX IF NOT EXISTS idx_pitm_tid ON pitm(tid);
+CREATE INDEX IF NOT EXISTS idx_pitm_pi ON pitm(pi);
+CREATE INDEX IF NOT EXISTS idx_pitm_ts ON pitm(ts);
+CREATE INDEX IF NOT EXISTS idx_pitm_type ON pitm(type);
+CREATE INDEX IF NOT EXISTS idx_pitm_pri ON pitm(priority);
 
 CREATE TABLE IF NOT EXISTS pis (
   hostname TEXT PRIMARY KEY,

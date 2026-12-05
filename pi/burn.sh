@@ -4,11 +4,11 @@ set -euo pipefail
 CONFIRM="${1:-}"
 [[ "$CONFIRM" == "--confirm" ]] || { echo "usage: burn.sh --confirm"; exit 1; }
 
-systemctl stop hostapd harvest-mitm harvest-portal-api harvest-heartbeat 2>/dev/null || true
-systemctl disable hostapd harvest-mitm 2>/dev/null || true
+systemctl stop hostapd pitm-mitm pitm-portal-api pitm-heartbeat 2>/dev/null || true
+systemctl disable hostapd pitm-mitm 2>/dev/null || true
 
 # wipe operational data
-rm -rf /var/log/harvest /var/lib/harvest /opt/harvest /etc/harvest
+rm -rf /var/log/pitm /var/lib/pitm /opt/pitm /etc/pitm
 rm -f /root/.mitmproxy/* 2>/dev/null || true
 journalctl --rotate 2>/dev/null || true
 journalctl --vacuum-time=1s 2>/dev/null || true

@@ -1,9 +1,9 @@
-# Harvest Worker
+# PITM Worker
 
 ```bash
-npx wrangler d1 create harvest-db
+npx wrangler d1 create pitm-db
 # set database_id in wrangler.toml
-npx wrangler d1 execute harvest-db --remote --file=./schema.sql
+npx wrangler d1 execute pitm-db --remote --file=./schema.sql
 npx wrangler secret put API_KEY
 npx wrangler deploy
 ```

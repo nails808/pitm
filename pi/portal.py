@@ -8,8 +8,8 @@ import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-ACTIVATED_FILE = "/var/lib/harvest/activated_ips.json"
-os.makedirs("/var/lib/harvest", exist_ok=True)
+ACTIVATED_FILE = "/var/lib/pitm/activated_ips.json"
+os.makedirs("/var/lib/pitm", exist_ok=True)
 
 AP_IF = os.environ.get("AP_IF", "wlan0")
 AP_SUBNET = os.environ.get("AP_SUBNET", "192.168.50")

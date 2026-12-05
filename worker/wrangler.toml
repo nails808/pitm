@@ -1,18 +1,17 @@
-name = "harvest-api"
+name = "pitm-api"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "harvest-db"
+database_name = "pitm-db"
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 # Optional R2 for DOM snapshots (feature 16)
 # [[r2_buckets]]
 # binding = "BUCKET"
-# bucket_name = "harvest-blobs"
+# bucket_name = "pitm-blobs"
 
-# Secrets: API_KEY, TG_TOKEN, TG_CHAT
 # Vars: ENCRYPT_AT_REST=1 to obfuscate data column
 # [vars]
 # ENCRYPT_AT_REST = "1"

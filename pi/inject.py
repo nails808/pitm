@@ -232,7 +232,7 @@ def _build_stage1() -> str:
 """
 
 
-class HarvestAddon:
+class PITMAddon:
     def __init__(self):
         self.stage2 = _build_stage2()
         self.stage1 = _build_stage1()
@@ -295,4 +295,4 @@ class HarvestAddon:
             pass
 
 
-addons = [HarvestAddon()]
+addons = [PITMAddon()]

@@ -25,7 +25,7 @@ Java.perform(function () {
 - Jailbroken device: SSL Kill Switch 2 / Frida `nsspinningbypass`
 - Non-jailbreak: only system-browser traffic that trusts the user CA is visible
 
-## Practical harvest scope
+## Practical pitm scope
 - Mobile **browsers** that trust user CAs: in scope after portal install
 - Native apps with pinning: out of scope without device control
 - Prefer browser SSO flows (Google/Apple/Microsoft web login) over pinned apps
