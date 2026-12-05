@@ -1,0 +1,35 @@
+name: Package and release PITM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create pitm.tar.gz
+        working-directory: .
+        run: |
+          set -euo pipefail
+          cd ./pitm
+          find . -type f -name 'pitm.tar.gz' -delete
+          tar -czf pitm.tar.gz ./pitm/
+
+      - name: Publish latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="pitm-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" ./pitm/pitm.tar.gz \
+            --title "PITM latest (${tag})" \
+            --notes "Automated archive from commit ${GITHUB_SHA}." \
+            --latest
