@@ -1,7 +1,9 @@
 node_modules/
 dist/
-.wrancher/
 .wrangler/
 *.pyc
 __pycache__/
 .env
+.DS_Store
+app/node_modules/
+app/dist/

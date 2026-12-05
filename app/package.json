@@ -1,24 +1,20 @@
 {
   "name": "harvest-console",
-  "version": "1.0.0",
-  "description": "Harvest red-team console — Pis, harvest data, SSH",
-  "main": "main.js",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
   "scripts": {
-    "start": "electron .",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
   },
-  "build": {
-    "appId": "ops.harvest.console",
-    "productName": "Harvest Console",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "index.html", "styles.css", "renderer.js"],
-    "mac": { "category": "public.app-category.utilities" },
-    "win": { "target": ["portable"] },
-    "linux": { "target": ["AppImage"] }
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11",
+    "vite-plugin-pwa": "^0.21.1"
   }
 }

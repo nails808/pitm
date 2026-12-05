@@ -1,33 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-  <title>Harvest Console</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <div id="app">
-    <aside class="sidebar">
-      <div class="brand">HARVEST <span>CONSOLE</span></div>
-      <button class="nav-btn active" data-view="pis">Online Pis</button>
-      <button class="nav-btn" data-view="data">Harvest data</button>
-      <button class="nav-btn" data-view="stats">Stats</button>
-      <button class="nav-btn" data-view="settings">Settings</button>
-      <button class="nav-btn" data-view="notes">Pinning notes</button>
-      <div style="flex:1"></div>
-      <div class="meta" style="padding:8px;font-size:11px" id="footer-meta">not configured</div>
-    </aside>
-    <section class="main">
-      <div class="topbar">
-        <h1 id="view-title">Online Pis</h1>
-        <span class="pill" id="poll-pill">idle</span>
-        <button class="btn" id="refresh-btn">Refresh</button>
-      </div>
-      <div class="content" id="content"></div>
-    </section>
-  </div>
-  <div class="toast" id="toast"></div>
-  <script src="renderer.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0e17" />
+    <meta name="description" content="Harvest fleet and telemetry console" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/pwa-192.png" />
+    <title>Harvest Console</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

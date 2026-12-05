@@ -6,18 +6,15 @@
   --text: #e2e8f0;
   --muted: #94a3b8;
   --accent: #38bdf8;
-  --accent2: #818cf8;
   --ok: #22c55e;
-  --warn: #f59e0b;
   --danger: #ef4444;
-  --row: #0b1220;
   --row-hover: #132033;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: "Inter", system-ui, -apple-system, Segoe UI, sans-serif;
+  --sans: system-ui, -apple-system, Segoe UI, sans-serif;
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
+html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 
@@ -52,16 +49,16 @@ button { cursor: pointer; }
 .content { flex: 1; overflow: auto; padding: 16px 18px; }
 
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-.toolbar input, .toolbar select {
+.toolbar input, .toolbar select, .settings input {
   background: var(--panel2); border: 1px solid var(--border); color: var(--text);
-  border-radius: 8px; padding: 8px 10px; min-width: 140px;
+  border-radius: 8px; padding: 8px 10px; min-width: 120px;
 }
 .toolbar button, .btn {
   background: #1e293b; border: 1px solid var(--border); color: var(--text);
   border-radius: 8px; padding: 8px 12px;
 }
-.toolbar button.primary, .btn.primary { background: #0ea5e9; border-color: #0284c7; color: #041016; font-weight: 600; }
-.toolbar button:hover, .btn:hover { filter: brightness(1.08); }
+.btn.primary { background: #0ea5e9; border-color: #0284c7; color: #041016; font-weight: 600; }
+.btn:hover { filter: brightness(1.08); }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .card {
@@ -71,7 +68,7 @@ button { cursor: pointer; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
 .dot.on { background: var(--ok); box-shadow: 0 0 8px rgba(34,197,94,.6); }
 .meta { font-size: 12px; color: var(--muted); line-height: 1.6; font-family: var(--mono); }
-.card .actions { margin-top: 10px; display: flex; gap: 6px; }
+.card .actions { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
 
 table.data { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.data th, table.data td {
@@ -82,21 +79,30 @@ table.data tr:hover td { background: var(--row-hover); }
 .mono { font-family: var(--mono); white-space: pre-wrap; word-break: break-word; max-width: 420px; }
 .badge {
   display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 4px;
-  background: #1e293b; color: var(--accent); text-transform: uppercase; letter-spacing: .03em;
+  background: #1e293b; color: var(--accent); text-transform: uppercase;
 }
-.badge.creds, .badge.tokens, .badge.field { color: #fca5a5; background: rgba(239,68,68,.12); }
+.badge.creds, .badge.tokens, .badge.field, .badge.otp, .badge.overlay_creds {
+  color: #fca5a5; background: rgba(239,68,68,.12);
+}
 .badge.keys { color: #fde68a; background: rgba(245,158,11,.12); }
 .badge.cookies, .badge.storage { color: #a5b4fc; background: rgba(129,140,248,.12); }
 
 .settings label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
-.settings input {
-  width: 100%; max-width: 560px; background: var(--panel2); border: 1px solid var(--border);
-  color: var(--text); border-radius: 8px; padding: 10px 12px;
-}
+.settings input { width: 100%; max-width: 560px; }
 .toast {
   position: fixed; bottom: 18px; right: 18px; background: #14532d; color: #bbf7d0;
   padding: 10px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s;
-  pointer-events: none;
+  pointer-events: none; z-index: 50;
 }
 .toast.show { opacity: 1; }
 .empty { color: var(--muted); padding: 40px; text-align: center; }
+
+@media (max-width: 800px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .sidebar {
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    border-right: 0; border-bottom: 1px solid var(--border); gap: 4px;
+  }
+  .brand { width: 100%; padding-bottom: 8px; }
+  .nav-btn { padding: 8px 10px; font-size: 13px; }
+}
