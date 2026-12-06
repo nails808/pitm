@@ -8,17 +8,16 @@ database_name = "pitm-db"
 database_id = "1f30b583-a424-41b1-853c-3d48b2c85682"
 
 # Optional R2
-# [[r2_buckets]]
-# binding = "BUCKET"
-# bucket_name = "pitm-blobs"
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "pitm-blobs"
 
 # Optional live keystream Durable Object
-# [[durable_objects.bindings]]
-# name = "LIVE"
-# class_name = "LiveHub"
-# [[migrations]]
-# tag = "v1"
-# new_classes = ["LiveHub"]
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+[[migrations]]
+new_classes = ["LiveHub"]
 
 # Daily retention purge (7-day window enforced in code)
 [triggers]
