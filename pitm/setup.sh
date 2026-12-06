@@ -70,11 +70,21 @@ if [[ -f "$CONF_DIR/config.env" ]] && grep -q '^HOSTNAME=pi-' "$CONF_DIR/config.
   source "$CONF_DIR/config.env"
   info "Reusing existing hostname / Pi ID: $HOSTNAME"
 else
-  HOSTNAME="pi-$(openssl rand -hex 4)"
+  # openssl preferred; fall back to urandom if package not installed yet
+  if command -v openssl >/dev/null 2>&1; then
+    HOSTNAME="pi-$(openssl rand -hex 4)"
+  else
+    HOSTNAME="pi-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c 8)"
+  fi
   info "Generated hostname / Pi ID: $HOSTNAME"
 fi
-hostnamectl set-hostname "$HOSTNAME" 2>/dev/null || echo "$HOSTNAME" > /etc/hostname
-grep -q "$HOSTNAME" /etc/hosts 2>/dev/null || echo "127.0.1.1 $HOSTNAME" >> /etc/hosts
+hostnamectl set-hostname "$HOSTNAME" 2>/dev/null || echo "$HOSTNAME" > /etc/hostname || true
+# grep exit 2 = file missing/unreadable — never abort under set -e
+if [[ -r /etc/hosts ]]; then
+  grep -qF "$HOSTNAME" /etc/hosts 2>/dev/null || echo "127.0.1.1 $HOSTNAME" >> /etc/hosts || true
+else
+  echo "127.0.1.1 $HOSTNAME" > /etc/hosts || true
+fi
 
 # Persist config (atomic)
 cat > "$CONF_DIR/config.env.tmp" <<EOF
