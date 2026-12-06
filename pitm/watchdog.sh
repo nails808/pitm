@@ -5,7 +5,7 @@ set -euo pipefail
 # shellcheck disable=SC1091
 source /etc/pitm/config.env 2>/dev/null || true
 
-SERVICES=(pitm-ap-network hostapd dnsmasq nginx pitm-iptables pitm-mitm pitm-portal-api pitm-heartbeat pitm-exfil)
+SERVICES=(pitm-ap-network hostapd dnsmasq nginx pitm-iptables pitm-mitm pitm-portal-api pitm-heartbeat)
 LOG=/var/log/pitm/watchdog.log
 mkdir -p /var/log/pitm
 
