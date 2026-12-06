@@ -8,7 +8,7 @@ info() { printf '[+] %s\n' "$*"; }
 [[ $EUID -eq 0 ]] || fail "Run as root: sudo ./install.sh"
 
 # Replace this release asset URL before publishing the installer.
-PITM_ARCHIVE_URL=" https://github.com/nails808/pitm/releases/latest/download/pitm.tar.gz"
+PITM_ARCHIVE_URL="https://github.com/nails808/pitm/releases/latest/download/pitm.tar.gz"
 [[ "$PITM_ARCHIVE_URL" != *OWNER* && "$PITM_ARCHIVE_URL" != *REPO* && "$PITM_ARCHIVE_URL" != *TAG* ]] || fail "Edit PITM_ARCHIVE_URL in install.sh"
 [[ "$PITM_ARCHIVE_URL" == https://github.com/* || "$PITM_ARCHIVE_URL" == https://api.github.com/* ]] || fail "Archive URL must use HTTPS on github.com"
 for cmd in curl python3; do
