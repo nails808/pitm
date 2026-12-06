@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Captive portal API: after CA install, stop portal redirect and send HTTP through mitm."""
+"""Captive portal API: after CA install, stop portal redirect and send HTTP through mitm.
+Activated IPs are persisted to disk and re-applied on every start (survives reboot).
+"""
 from __future__ import annotations
 
 import json
@@ -19,14 +21,17 @@ MITM_PORT = os.environ.get("MITM_PORT", "8080")
 def load_activated() -> set[str]:
     try:
         with open(ACTIVATED_FILE) as f:
-            return set(json.load(f))
+            data = json.load(f)
+            return set(data) if isinstance(data, list) else set()
     except Exception:
         return set()
 
 
 def save_activated(ips: set[str]) -> None:
-    with open(ACTIVATED_FILE, "w") as f:
+    tmp = ACTIVATED_FILE + ".tmp"
+    with open(tmp, "w") as f:
         json.dump(sorted(ips), f)
+    os.replace(tmp, ACTIVATED_FILE)
 
 
 def mark_ip(ip: str) -> None:
@@ -54,6 +59,15 @@ def mark_ip(ip: str) -> None:
     ips = load_activated()
     ips.add(ip)
     save_activated(ips)
+
+
+def restore_all() -> int:
+    """Re-apply every saved activated IP into iptables. Returns count restored."""
+    n = 0
+    for ip in load_activated():
+        mark_ip(ip)
+        n += 1
+    return n
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -112,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    for ip in load_activated():
-        mark_ip(ip)
+    restored = restore_all()
+    if restored:
+        print(f"restored {restored} activated client(s)", flush=True)
     HTTPServer(("127.0.0.1", 8090), Handler).serve_forever()
