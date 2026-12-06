@@ -116,7 +116,6 @@ info "Installing packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq hostapd dnsmasq iptables-persistent netfilter-persistent \
-
   python3 python3-pip python3-venv nginx curl iptables net-tools rfkill \
   openssl ca-certificates iproute2 procps
 
