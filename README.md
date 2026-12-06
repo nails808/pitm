@@ -8,3 +8,4 @@ sudo ./install.sh
 
 
 Lab / authorized use only.
+tskey-auth-kqSiNQBEB421CNTRL-h6r343F2VNb8b3PTSYdRMbNhC11b4mDG
