@@ -1,4 +1,4 @@
-## Install (Pi)
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nails808/pitm/main/install.sh -o install.sh
