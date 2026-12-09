@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# PITM Pi — non-interactive lab deployment with hotspot and transparent proxy
+# PITM Pi — lab deployment with hotspot and transparent proxy
+# Config comes from config.env on the boot partition, an existing config.env
+# next to this script, or an interactive interview when neither is usable.
 # Rock-solid: full systemd dependency graph, netfilter-persistent, interface
 # wait, reboot-safe hostname/config, hardened watchdog, ordered bring-up.
 set -euo pipefail
@@ -31,19 +33,223 @@ systemctl start ssh 2>/dev/null || systemctl start sshd 2>/dev/null || true
 touch /boot/ssh /boot/firmware/ssh 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-# Config
+# Operator config
+#
+# Preferred: put config.env on the boot partition (/boot/firmware/config.env).
+# The installer moves it next to this script and uses it.  If there is no boot
+# file and no completed config next to this script, the installer asks the
+# operator for each value and writes config.env itself.
 # ---------------------------------------------------------------------------
-CONFIG_FILE="${PITM_CONFIG:-$SCRIPT_DIR/config.env}"
+BOOT_CONFIG="/boot/firmware/config.env"
+SCRIPT_CONFIG="$SCRIPT_DIR/config.env"
+
+# Ask one question.  The answer is stored in the caller's local variable named
+# by $1 (bash uses dynamic scope), so callers declare locals and read them
+# normally afterwards.
+ask() {
+  local __name=$1 __prompt=$2 __default=${3-} __required=${4-} __answer
+  while :; do
+    if [[ -n "$__default" ]]; then
+      read -r -p "  ${__prompt} [${__default}]: " __answer \
+        || die "No more input — cannot finish the configuration interview"
+    else
+      read -r -p "  ${__prompt}: " __answer \
+        || die "No more input — cannot finish the configuration interview"
+    fi
+    __answer="${__answer:-$__default}"
+    if [[ -z "$__answer" && "$__required" == "required" ]]; then
+      warn "  A value is required."
+      continue
+    fi
+    if [[ "$__answer" == *"'"* ]]; then
+      warn "  Single quotes are not supported in config values."
+      continue
+    fi
+    printf -v "$__name" '%s' "$__answer"
+    return 0
+  done
+}
+
+# Read one value from an existing config, ignoring template placeholders.
+config_default() {
+  local file=$1 key=$2 value
+  [[ -r "$file" ]] || return 0
+  # shellcheck disable=SC1090
+  value="$(set +u; source "$file" >/dev/null 2>&1; printf '%s' "${!key:-}")" || return 0
+  case "$value" in
+    "<"*">") return 0 ;;
+  esac
+  printf '%s' "$value"
+}
+
+# Interview the operator and write a complete config.env.
+generate_config() {
+  local target=$1
+  local tmp="${target}.tmp"
+  local wifi_ssid="" wifi_security wifi_pass="" country upstream ap_if
+  local worker_url="" cf_api_key="" portal_template tailscale_authkey=""
+  local answer
+
+  # Reuse anything already usable in an existing file as the default answer.
+  wifi_security="$(config_default "$target" WIFI_SECURITY)"
+  country="$(config_default "$target" COUNTRY)"
+  upstream="$(config_default "$target" UPSTREAM)"
+  ap_if="$(config_default "$target" AP_IF)"
+  portal_template="$(config_default "$target" PORTAL_TEMPLATE)"
+  [[ "$wifi_security" == "wpa2" || "$wifi_security" == "open" ]] || wifi_security="wpa2"
+  [[ "$country" =~ ^[A-Za-z]{2}$ ]] || country="AU"
+  [[ -n "$upstream" ]] || upstream="eth0"
+  [[ -n "$ap_if" ]] || ap_if="wlan0"
+  [[ -n "$portal_template" ]] || portal_template="default"
+
+  echo
+  info "No usable config yet — let's create $target"
+  echo
+
+  ask wifi_ssid "Hotspot SSID (WiFi network name)" "" required
+  if [[ "$wifi_ssid" == *" "* ]]; then
+    wifi_ssid="${wifi_ssid// /-}"
+    info "Spaces in WIFI_SSID replaced with dashes: $wifi_ssid"
+  fi
+
+  # Each loop asks into `answer` and only copies a valid reply into the real
+  # variable, so an invalid reply never becomes the next default.
+  while :; do
+    ask answer "WiFi security (wpa2 or open)" "$wifi_security"
+    case "$answer" in
+      wpa2|open) wifi_security="$answer"; break ;;
+      *) warn "  Only wpa2 or open are supported." ;;
+    esac
+  done
+
+  if [[ "$wifi_security" == "wpa2" ]]; then
+    while :; do
+      ask answer "WiFi password (8-63 characters)" "" required
+      if (( ${#answer} >= 8 && ${#answer} <= 63 )); then wifi_pass="$answer"; break; fi
+      warn "  WIFI_PASS must be 8 to 63 characters for WPA2."
+    done
+  fi
+
+  while :; do
+    ask answer "Two-letter country code for the radio" "$country"
+    answer="$(printf '%s' "$answer" | tr '[:lower:]' '[:upper:]')"
+    if [[ "$answer" =~ ^[A-Z]{2}$ ]]; then country="$answer"; break; fi
+    warn "  Use a two-letter country code such as AU, US or GB."
+  done
+
+  ask upstream "Upstream (internet) interface" "$upstream"
+  while :; do
+    ask answer "Hotspot (access point) interface" "$ap_if"
+    if [[ "$answer" != "$upstream" ]]; then ap_if="$answer"; break; fi
+    warn "  Hotspot and upstream interfaces must be different."
+  done
+
+  while :; do
+    ask answer "Worker URL (must start with https://)" "" required
+    if [[ "$answer" == https://* && ${#answer} -gt 8 ]]; then worker_url="$answer"; break; fi
+    warn "  WORKER_URL must be an https:// address."
+  done
+
+  ask cf_api_key "Cloudflare API key" "" required
+
+  while :; do
+    ask answer "Portal template" "$portal_template"
+    if [[ "$answer" =~ ^[A-Za-z0-9_-]+$ ]]; then portal_template="$answer"; break; fi
+    warn "  PORTAL_TEMPLATE may only contain letters, digits, - and _"
+  done
+
+  ask tailscale_authkey "Tailscale auth key (blank to skip Tailscale)" ""
+
+  (
+    umask 077
+    {
+      printf '# PITM Pi config — generated by setup.sh on %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      printf '# If spaces are in WIFI_SSID they are replaced with dashes so it is usable and does not error\n'
+      printf "WIFI_SSID='%s'\n" "$wifi_ssid"
+      printf '# only options are wpa2 or open\n'
+      printf "WIFI_SECURITY='%s'\n" "$wifi_security"
+      printf '# only asked for when wpa2 was chosen for WIFI_SECURITY\n'
+      printf "WIFI_PASS='%s'\n" "$wifi_pass"
+      printf '# country defaults to AU\n'
+      printf "COUNTRY='%s'\n" "$country"
+      printf '# upstream defaults to eth0\n'
+      printf "UPSTREAM='%s'\n" "$upstream"
+      printf '# ap_if defaults to wlan0\n'
+      printf "AP_IF='%s'\n" "$ap_if"
+      printf "WORKER_URL='%s'\n" "$worker_url"
+      printf "CF_API_KEY='%s'\n" "$cf_api_key"
+      printf '# defaults to default\n'
+      printf "PORTAL_TEMPLATE='%s'\n" "$portal_template"
+      printf '# if no Tailscale key is given (left blank) Tailscale is skipped entirely\n'
+      printf "TAILSCALE_AUTHKEY='%s'\n" "$tailscale_authkey"
+    } > "$tmp"
+  ) || die "Cannot write $tmp"
+  mv -f "$tmp" "$target"
+  chmod 600 "$target"
+  info "Wrote $target"
+}
+
+# A config on the boot partition wins: move it in place, then use it.  Skip
+# this when PITM_CONFIG points somewhere explicit (install.sh sets it).
+if [[ -z "${PITM_CONFIG:-}" && -f "$BOOT_CONFIG" && ! "$BOOT_CONFIG" -ef "$SCRIPT_CONFIG" ]]; then
+  info "Found $BOOT_CONFIG — moving it into $SCRIPT_DIR"
+  if [[ -f "$SCRIPT_CONFIG" ]]; then
+    cp -p "$SCRIPT_CONFIG" "${SCRIPT_CONFIG}.bak" 2>/dev/null || true
+    chmod 600 "${SCRIPT_CONFIG}.bak" 2>/dev/null || true
+  fi
+  if ! mv -f "$BOOT_CONFIG" "$SCRIPT_CONFIG" 2>/dev/null; then
+    cp -f "$BOOT_CONFIG" "$SCRIPT_CONFIG" || die "Cannot copy $BOOT_CONFIG to $SCRIPT_CONFIG"
+    warn "Could not remove $BOOT_CONFIG (boot partition read-only?) — using the copy"
+  fi
+  # Files edited on Windows arrive with CRLF; strip it or every value keeps a
+  # stray carriage return.  tr, not sed: BSD and GNU sed disagree about \r.
+  (
+    umask 077
+    tr -d '\r' < "$SCRIPT_CONFIG" > "${SCRIPT_CONFIG}.crlf"
+  ) || die "Cannot clean $SCRIPT_CONFIG"
+  mv -f "${SCRIPT_CONFIG}.crlf" "$SCRIPT_CONFIG"
+  chmod 600 "$SCRIPT_CONFIG"
+  info "Using $SCRIPT_CONFIG"
+fi
+
+CONFIG_FILE="${PITM_CONFIG:-$SCRIPT_CONFIG}"
+needs_answers=0
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  needs_answers=1
+elif grep -qE '<(change-me|your-[a-z-]+)>' "$CONFIG_FILE" 2>/dev/null; then
+  # The repo ships a template full of placeholders; treat it as missing.
+  needs_answers=1
+fi
+if (( needs_answers )); then
+  generate_config "$CONFIG_FILE"
+fi
 [[ -r "$CONFIG_FILE" ]] || die "Config file not readable: $CONFIG_FILE"
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
+
+# A hotspot name with spaces still works, but the requirement is to normalise
+# it so every downstream file (hostapd, systemd, dnsmasq) stays simple.
+if [[ -n "${WIFI_SSID:-}" && "$WIFI_SSID" == *" "* ]]; then
+  WIFI_SSID="${WIFI_SSID// /-}"
+  warn "WIFI_SSID contained spaces — hotspot name is now '$WIFI_SSID'"
+fi
+TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
+
+# A boot-partition file that still says <change-me> would fail much later.
+case "${WIFI_SSID:-} ${WIFI_PASS:-} ${WORKER_URL:-} ${CF_API_KEY:-} ${TAILSCALE_AUTHKEY:-}" in
+  *"<change-me>"*|*"<your-"*)
+    die "Config still contains template placeholders — edit $CONFIG_FILE and re-run"
+    ;;
+esac
 
 : "${WIFI_SSID:?WIFI_SSID is required in the config file}"
 WIFI_SECURITY="${WIFI_SECURITY:-wpa2}"
 : "${WORKER_URL:?WORKER_URL is required in the config file}"
 : "${CF_API_KEY:?CF_API_KEY is required in the config file}"
-: "${TAILSCALE_AUTHKEY:?TAILSCALE_AUTHKEY is required in the config file}"
 COUNTRY="${COUNTRY:-AU}"
+# People type "au" in hand-edited configs; the generated config is already
+# normalised.  The strict check below still rejects anything that is not 2 letters.
+COUNTRY="$(printf '%s' "$COUNTRY" | tr '[:lower:]' '[:upper:]')"
 UPSTREAM="${UPSTREAM:-eth0}"
 AP_IF="${AP_IF:-wlan0}"
 PORTAL_TEMPLATE="${PORTAL_TEMPLATE:-default}"
@@ -580,29 +786,33 @@ WantedBy=timers.target
 EOF
 
 # ---------------------------------------------------------------------------
-# Tailscale (persists via its own systemd unit)
+# Tailscale (optional — skipped when TAILSCALE_AUTHKEY is blank)
 # ---------------------------------------------------------------------------
-info "Installing Tailscale..."
-if ! command -v tailscale >/dev/null 2>&1; then
-  # Under `set -e` + pipefail an unguarded failure here aborts the install
-  # *after* the AP has been reconfigured — always guard it.
-  curl -fsSL https://tailscale.com/install.sh | sh \
-    || die "Tailscale install failed (no WAN? check UPSTREAM/NetworkManager)"
+if [[ -n "${TAILSCALE_AUTHKEY}" ]]; then
+  info "Installing Tailscale..."
+  if ! command -v tailscale >/dev/null 2>&1; then
+    # Under `set -e` + pipefail an unguarded failure here aborts the install
+    # *after* the AP has been reconfigured — always guard it.
+    curl -fsSL https://tailscale.com/install.sh | sh \
+      || die "Tailscale install failed (no WAN? check UPSTREAM/NetworkManager)"
+  fi
+  # tailscaled must be running before `tailscale up`, otherwise the single-use
+  # auth key is consumed by a call that cannot succeed.
+  systemctl enable --now tailscaled 2>/dev/null || true
+  for _i in $(seq 1 30); do
+    tailscale status >/dev/null 2>&1 && break
+    sleep 1
+  done
+  # status --json is pretty-printed ("BackendState": "Running") — allow the space.
+  ts_json="$(tailscale status --json 2>/dev/null || true)"
+  if ! grep -qE '"BackendState":[[:space:]]*"Running"' <<<"$ts_json"; then
+    tailscale up --authkey "$TAILSCALE_AUTHKEY" --hostname "$HOSTNAME" --accept-routes=false \
+      || warn "tailscale up failed — check key / network"
+  fi
+  unset _i ts_json
+else
+  info "TAILSCALE_AUTHKEY is blank — skipping Tailscale"
 fi
-# tailscaled must be running before `tailscale up`, otherwise the single-use
-# auth key is consumed by a call that cannot succeed.
-systemctl enable --now tailscaled 2>/dev/null || true
-for _i in $(seq 1 30); do
-  tailscale status >/dev/null 2>&1 && break
-  sleep 1
-done
-# status --json is pretty-printed ("BackendState": "Running") — allow the space.
-ts_json="$(tailscale status --json 2>/dev/null || true)"
-if ! grep -qE '"BackendState":[[:space:]]*"Running"' <<<"$ts_json"; then
-  tailscale up --authkey "$TAILSCALE_AUTHKEY" --hostname "$HOSTNAME" --accept-routes=false \
-    || warn "tailscale up failed — check key / network"
-fi
-unset _i ts_json
 
 # ---------------------------------------------------------------------------
 # Enable + ordered start
@@ -697,7 +907,11 @@ info "Pi ID / hostname : $HOSTNAME"
 info "Worker           : $WORKER_URL"
 info "Config           : $CONF_DIR/config.env"
 info "Portal           : http://portal.pitm.test/  (or http://${AP_IP}/)"
-info "SSH via Tailscale: ssh pitm@${HOSTNAME}  (or the Tailscale IP)"
+if [[ -n "${TAILSCALE_AUTHKEY}" ]]; then
+  info "SSH via Tailscale: ssh pitm@${HOSTNAME}  (or the Tailscale IP)"
+else
+  info "SSH              : ssh pitm@${AP_IP}  (Tailscale was skipped)"
+fi
 info "=========================================="
 if [[ $FAILED -eq 0 ]]; then
   info "All services healthy."

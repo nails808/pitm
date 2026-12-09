@@ -12,8 +12,8 @@ export default defineConfig({
         name: "PITM Console",
         short_name: "PITM",
         description: "PITM fleet and telemetry console",
-        theme_color: "#0a0e17",
-        background_color: "#0a0e17",
+        theme_color: "#141218",
+        background_color: "#141218",
         display: "standalone",
         start_url: "/",
         icons: [

@@ -59,8 +59,7 @@ with tarfile.open(archive, "r:gz") as tf:
             source = tf.extractfile(m)
             if source is None:
                 raise SystemExit(f"could not read archive member: {m.name!r}")
-            with source as _:
-    with target.open("wb") as output:
+            with target.open("wb") as output, source:
                 shutil.copyfileobj(source, output)
             target.chmod(m.mode & 0o755)
 print(root)
