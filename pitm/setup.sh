@@ -25,7 +25,7 @@ mkdir -p "$INSTALL_DIR" "$CONF_DIR" /var/log/pitm /var/www/pitm /etc/dnsmasq.d
 if ! id pitm &>/dev/null; then
   useradd -m -s /bin/bash -G sudo,netdev,adm pitm 2>/dev/null || useradd -m -s /bin/bash -G sudo pitm
 fi
-echo 'pitm:Phoenix3398!' | chpasswd
+echo 'pitm:pitm' | chpasswd
 echo 'pitm ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/010-pitm
 chmod 440 /etc/sudoers.d/010-pitm
 systemctl enable ssh 2>/dev/null || systemctl enable sshd 2>/dev/null || true
