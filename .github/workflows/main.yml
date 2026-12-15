@@ -133,3 +133,16 @@ jobs:
             --title "PITM latest (${tag})" \
             --notes "Automated archive from commit ${GITHUB_SHA}." \
             --latest
+
+      - name: Delete previous releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="pitm-${GITHUB_RUN_NUMBER}"
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r old; do
+            if [ "$old" != "$tag" ]; then
+              echo "Deleting release $old"
+              gh release delete "$old" --yes --cleanup-tag
+            fi
+          done
