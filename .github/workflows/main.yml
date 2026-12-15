@@ -119,7 +119,7 @@ jobs:
           AP_IF="wlan0"
           WORKER_URL="<change-me>"
           CF_API_KEY="<change-me>"
-          PORTAL_TEMPLATE=default
+          PORTAL_TEMPLATE="default"
           TAILSCALE_AUTHKEY="<change-me>"
           PITM_CONFIG_EOF
 
