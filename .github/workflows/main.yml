@@ -107,13 +107,29 @@ jobs:
           PITM_INSTALL_EOF
           chmod +x install.sh
 
+      - name: Create config.env
+        run: |
+          set -euo pipefail
+          cat > config.env <<'PITM_CONFIG_EOF'
+          WIFI_SSID="<change-me>"
+          WIFI_SECURITY="wpa2"
+          WIFI_PASS="<change-me>"
+          COUNTRY="AU"
+          UPSTREAM="eth0"
+          AP_IF="wlan0"
+          WORKER_URL="<change-me>"
+          CF_API_KEY="<change-me>"
+          PORTAL_TEMPLATE=default
+          TAILSCALE_AUTHKEY="<change-me>"
+          PITM_CONFIG_EOF
+
       - name: Publish latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="pitm-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" ./pitm.tar.gz ./install.sh \
+          gh release create "$tag" ./pitm.tar.gz ./install.sh ./config.env \
             --title "PITM latest (${tag})" \
             --notes "Automated archive from commit ${GITHUB_SHA}." \
             --latest
